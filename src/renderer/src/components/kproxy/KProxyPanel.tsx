@@ -1,3 +1,4 @@
+import type { KProxyConfig, KProxyStats } from '../../../../shared/kproxy'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import {
   Play,
@@ -30,25 +31,6 @@ import {
 } from '../ui'
 import { useTranslation } from '../../hooks/useTranslation'
 import { cn } from '../../lib/utils'
-
-interface KProxyConfig {
-  enabled: boolean
-  port: number
-  host: string
-  mitmDomains: string[]
-  deviceId?: string
-  autoStart: boolean
-  logRequests: boolean
-}
-
-interface KProxyStats {
-  totalRequests: number
-  mitmRequests: number
-  bypassRequests: number
-  modifiedRequests: number
-  startTime: number
-  lastRequestTime: number
-}
 
 interface CACertInfo {
   certPath: string
@@ -89,8 +71,8 @@ function ensureKproxyRequestListenerRegistered(): void {
 }
 
 export function KProxyPanel() {
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
 
   const [isRunning, setIsRunning] = useState(false)
   const [isInitialized, setIsInitialized] = useState(false)
@@ -138,10 +120,10 @@ export function KProxyPanel() {
         // 获取状态
         const status = await window.api.kproxyGetStatus()
         if (status.config) {
-          setConfig(status.config as KProxyConfig)
+          setConfig(status.config)
         }
         if (status.stats) {
-          setStats(status.stats as KProxyStats)
+          setStats(status.stats)
         }
         setIsRunning(status.running)
         await checkCaInstalled()
@@ -203,7 +185,7 @@ export function KProxyPanel() {
       const status = await window.api.kproxyGetStatus()
       setIsRunning(status.running)
       if (status.stats) {
-        setStats(status.stats as KProxyStats)
+        setStats(status.stats)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Operation failed')

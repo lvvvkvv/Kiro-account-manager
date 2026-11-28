@@ -57,23 +57,7 @@ interface TasksState {
 interface TasksActions {
   /** 创建任务并返回 id */
   createTask: (
-    input: Omit<
-      TaskEntry,
-      | 'id'
-      | 'createdAt'
-      | 'updatedAt'
-      | 'status'
-      | 'progress'
-      | 'done'
-      | 'successCount'
-      | 'failedCount'
-    > & {
-      status?: TaskStatus
-      progress?: number
-      done?: number
-      successCount?: number
-      failedCount?: number
-    }
+    input: Pick<TaskEntry, 'kind' | 'title' | 'subtitle' | 'total' | 'onCancel' | 'onPause' | 'onResume'>
   ) => string
   updateTask: (id: string, updates: Partial<TaskEntry>) => void
   completeTask: (
@@ -134,14 +118,12 @@ export const useTaskStore = create<TasksStore>()((set, get) => ({
       kind: input.kind,
       title: input.title,
       subtitle: input.subtitle,
-      status: input.status ?? 'running',
-      progress: input.progress ?? 0,
-      done: input.done ?? 0,
+      status: 'running',
+      progress: 0,
+      done: 0,
       total: input.total,
-      successCount: input.successCount ?? 0,
-      failedCount: input.failedCount ?? 0,
-      lastMessage: input.lastMessage,
-      error: input.error,
+      successCount: 0,
+      failedCount: 0,
       onCancel: input.onCancel,
       onPause: input.onPause,
       onResume: input.onResume,

@@ -397,8 +397,8 @@ function StatusBadge({
   status: ProxyEntry['status']
   latency?: number
 }): React.ReactNode {
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
   const cfg = {
     untested: { color: 'bg-muted text-muted-foreground', label: '未测试', labelEn: 'Untested' },
     testing: {
@@ -529,8 +529,8 @@ function ProxyBindingDetails({
 }
 
 export function ProxyPoolPage(): React.ReactNode {
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
   const {
     proxyPool,
     proxyPoolConfig,
@@ -590,7 +590,7 @@ export function ProxyPoolPage(): React.ReactNode {
   const [isValidatingAll, setIsValidatingAll] = useState(false)
   const [testConcurrency, setTestConcurrency] = useState(10)
   // 反代分桶：每代理承载账号数（0 = 均分）
-  const [accountsPerProxy, setAccountsPerProxy] = useState<number>(5)
+  const [accountsPerProxy, setAccountsPerProxy] = useState(5)
   const [bindingPanelExpanded, setBindingPanelExpanded] = useState(false)
   // 代理链诊断状态
   const [chainDiagnosing, setChainDiagnosing] = useState(false)

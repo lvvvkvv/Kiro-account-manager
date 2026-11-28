@@ -5,7 +5,7 @@ import { useWebhookStore } from '@/store/webhooks'
 import { createRateLimiter, type RateLimiter, type RateLimiterSnapshot } from '@/store/rateLimiter'
 import type { Account, SubscriptionType } from '@/types/account'
 import type { RegistrationStartConfig, RegStepEvent } from '../../../shared/registration'
-import { appendSubscriptionLink, updateSubscriptionLink } from '@/components/pages/SubscriptionPage'
+import { appendSubscriptionLink, updateSubscriptionLink } from '@/subscription/runtime'
 import { generateNextDotVariant } from '@/lib/dotVariants'
 import {
   boundedInteger,

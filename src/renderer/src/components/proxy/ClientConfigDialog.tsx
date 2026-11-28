@@ -1,3 +1,4 @@
+import type { ProxyModel } from '../../../../shared/proxy'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertCircle,
@@ -19,15 +20,6 @@ import { useAccountsStore } from '../../store/accounts'
 import { cn } from '@/lib/utils'
 
 type ClientTarget = 'claudeCode' | 'opencode' | 'codex' | 'gemini' | 'hermes' | 'openclaw'
-
-interface ModelInfo {
-  id: string
-  name: string
-  description?: string
-  inputTypes?: string[]
-  maxInputTokens?: number | null
-  maxOutputTokens?: number | null
-}
 
 interface ClientConfigDialogProps {
   open: boolean
@@ -62,7 +54,7 @@ const clientLabels: Record<ClientTarget, string> = {
 export function ClientConfigDialog({ open, onOpenChange, isEn }: ClientConfigDialogProps) {
   const accounts = useAccountsStore((state) => state.accounts)
   const activeAccountId = useAccountsStore((state) => state.activeAccountId)
-  const [models, setModels] = useState<ModelInfo[]>([])
+  const [models, setModels] = useState<ProxyModel[]>([])
   const [selectedModelId, setSelectedModelId] = useState('')
   const [selectedClients, setSelectedClients] = useState<ClientTarget[]>([
     'claudeCode',

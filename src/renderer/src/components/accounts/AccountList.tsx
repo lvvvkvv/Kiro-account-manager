@@ -19,8 +19,8 @@ interface AccountListProps {
 const ROW_HEIGHT = 104
 
 export function AccountListSkeleton(): React.ReactNode {
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
   const label = isEn ? 'Loading accounts…' : '正在加载账号…'
 
   return (
@@ -84,8 +84,8 @@ export function AccountList({ onAddAccount, onEditAccount }: AccountListProps): 
       setActiveGroupTab: state.setActiveGroupTab
     }))
   )
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
 
   const accounts = useAccountsStore((state) => state.getFilteredAccounts())
   const selectedInView = useMemo(

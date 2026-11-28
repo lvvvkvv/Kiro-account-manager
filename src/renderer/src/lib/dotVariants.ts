@@ -58,17 +58,6 @@ export function splitEmail(email: string): [string, string] | null {
   return [local, domain]
 }
 
-/**
- * 规范化邮箱：去除 local 的所有 `.`，整体转小写
- * 用于：判定多个邮箱"是否实际上是同一个母号"
- */
-export function normalizeEmail(email: string): string {
-  const split = splitEmail(email)
-  if (!split) return email.toLowerCase()
-  const [local, domain] = split
-  return `${local.replace(/\./g, '').toLowerCase()}@${domain.toLowerCase()}`
-}
-
 /** 计算二项式系数 C(n, k)，避免大数溢出（用于估算总变体数）*/
 export function binomial(n: number, k: number): number {
   if (k < 0 || k > n) return 0

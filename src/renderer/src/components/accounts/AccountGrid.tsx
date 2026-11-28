@@ -19,8 +19,8 @@ const MIN_CARD_WIDTH = 304
 const GAP = 16
 
 export function AccountGridSkeleton(): React.ReactNode {
-  const { t } = useTranslation()
-  const label = t('common.unknown') === 'Unknown' ? 'Loading accounts…' : '正在加载账号…'
+  const { actualLanguage } = useTranslation()
+  const label = actualLanguage === 'en' ? 'Loading accounts…' : '正在加载账号…'
   return (
     <div
       className="account-grid-shell account-grid-loading"
@@ -86,8 +86,8 @@ export function AccountGrid({ onAddAccount, onEditAccount }: AccountGridProps): 
       setActiveGroupTab: state.setActiveGroupTab
     }))
   )
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
   const accounts = useAccountsStore((state) => state.getFilteredAccounts())
   const toggleSelection = useAccountsStore((state) => state.toggleSelection)
   const rowCount = Math.ceil(accounts.length / columns)

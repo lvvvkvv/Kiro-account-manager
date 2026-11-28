@@ -5,8 +5,8 @@ import { Button } from '@/components/ui/button'
 import { useTranslation } from '../hooks/useTranslation'
 
 export function CloseConfirmDialog() {
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
   const [open, setOpen] = useState(false)
   const [rememberChoice, setRememberChoice] = useState(false)
 

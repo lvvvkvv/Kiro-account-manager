@@ -1,3 +1,4 @@
+import type { ApiKey, ApiKeyFormat } from '../../../../shared/proxy'
 import { useState, useEffect, useCallback } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -23,53 +24,6 @@ import { cn } from '@/lib/utils'
 import { useAccountsStore } from '@/store/accounts'
 import { ApiKeyUsageDialog } from './ApiKeyUsageDialog'
 
-type ApiKeyFormat = 'sk' | 'simple' | 'token'
-
-interface UsageRecord {
-  timestamp: number
-  model: string
-  inputTokens: number
-  outputTokens: number
-  credits: number
-  path: string
-}
-
-interface ApiKey {
-  id: string
-  name: string
-  key: string
-  format?: ApiKeyFormat
-  enabled: boolean
-  createdAt: number
-  lastUsedAt?: number
-  creditsLimit?: number
-  usage: {
-    totalRequests: number
-    totalCredits: number
-    totalInputTokens: number
-    totalOutputTokens: number
-    daily: Record<
-      string,
-      {
-        requests: number
-        credits: number
-        inputTokens: number
-        outputTokens: number
-      }
-    >
-    byModel?: Record<
-      string,
-      {
-        requests: number
-        credits: number
-        inputTokens: number
-        outputTokens: number
-      }
-    >
-  }
-  usageHistory?: UsageRecord[]
-}
-
 export function ApiKeyManager() {
   const language = useAccountsStore(state => state.language)
   const isEn = language === 'en'
@@ -78,7 +32,7 @@ export function ApiKeyManager() {
   const [loading, setLoading] = useState(true)
   const [newKeyName, setNewKeyName] = useState('')
   const [newKeyFormat, setNewKeyFormat] = useState<ApiKeyFormat>('sk')
-  const [newKeyCreditsLimit, setNewKeyCreditsLimit] = useState<string>('')
+  const [newKeyCreditsLimit, setNewKeyCreditsLimit] = useState('')
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [showKeys, setShowKeys] = useState<Set<string>>(new Set())
   const [selectedKey, setSelectedKey] = useState<string | null>(null)

@@ -1,52 +1,18 @@
+import type { ApiKey } from '../../../../shared/proxy'
 import { useState, useMemo } from 'react'
 import { X, BarChart3, Clock, Cpu, Coins, TrendingUp } from 'lucide-react'
 import { Button, Card, CardContent, CardHeader, CardTitle, Badge } from '../ui'
 import { useTranslation } from '../../hooks/useTranslation'
 
-interface UsageRecord {
-  timestamp: number
-  model: string
-  inputTokens: number
-  outputTokens: number
-  credits: number
-  path: string
-}
-
-interface ModelStats {
-  requests: number
-  credits: number
-  inputTokens: number
-  outputTokens: number
-}
-
-interface DailyStats {
-  requests: number
-  credits: number
-  inputTokens: number
-  outputTokens: number
-}
-
 interface ApiKeyUsageDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  apiKey: {
-    id: string
-    name: string
-    usage: {
-      totalRequests: number
-      totalCredits: number
-      totalInputTokens: number
-      totalOutputTokens: number
-      daily: Record<string, DailyStats>
-      byModel?: Record<string, ModelStats>
-    }
-    usageHistory?: UsageRecord[]
-  } | null
+  apiKey: Pick<ApiKey, 'id' | 'name' | 'usage' | 'usageHistory'> | null
 }
 
 export function ApiKeyUsageDialog({ open, onOpenChange, apiKey }: ApiKeyUsageDialogProps) {
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
   const [activeTab, setActiveTab] = useState<'history' | 'model' | 'daily'>('history')
 
   const formatTime = (timestamp: number) => {

@@ -1,3 +1,5 @@
+import { createProxyConfig } from '../shared/proxy'
+import { isBannedAccountError } from '../shared/accountStatus'
 import { AccountWork } from './accountWork'
 import { PendingAccountCredentials } from './accountCredentials'
 import { writeCliCredentials } from './cliCredentials'
@@ -287,7 +289,6 @@ async function fetchWithAppProxy(
   return await fetch(url, options)
 }
 
-
 // ============ OIDC Token 刷新 ============
 interface OidcRefreshResult {
   success: boolean
@@ -418,24 +419,11 @@ function initProxyServer(): ProxyServer {
   const savedTotalRequests = (savedStore.proxyTotalRequests as number) || 0
   const savedSuccessRequests = (savedStore.proxySuccessRequests as number) || 0
   const savedFailedRequests = (savedStore.proxyFailedRequests as number) || 0
-  const defaultConfig: ProxyConfig = {
-    enabled: false,
-    port: 5580,
-    host: '127.0.0.1',
-    enableMultiAccount: true,
-    selectedAccountIds: [],
-    logRequests: true,
-    maxConcurrent: 10,
-    maxRetries: 3,
-    retryDelayMs: 1000,
-    tokenRefreshBeforeExpiry: 300, // 5分钟提前刷新
-    clientDrivenToolExecution: true,
+  const config = createProxyConfig({
     enableTokenBufferReserve: false,
-    tokenBufferReserve: 20000
-  }
-  
-  // 合并保存的配置和默认配置
-  const config: ProxyConfig = savedConfig ? { ...defaultConfig, ...savedConfig } : defaultConfig
+    tokenBufferReserve: 20000,
+    ...savedConfig
+  })
 
   setLogStreamEvents(config.logStreamEvents === true)
 
@@ -2025,18 +2013,6 @@ let backgroundBatchRefreshImpl:
 const poolRefreshInFlightIds = new Set<string>()
 let mainPoolRefreshTimer: NodeJS.Timeout | null = null
 
-/** 主进程侧的封禁/挂起判定，镜像渲染进程的 isBannedAccountError */
-function isBannedAccountErrorMain(error?: string): boolean {
-  if (!error) return false
-  const e = error.toLowerCase()
-  return e.includes('accountsuspendedexception')
-    || e.includes('account suspended')
-    || e.includes('temporarily_suspended')
-    || e.includes('temporarily suspended')
-    || e.includes('已封禁')
-    || /\b423\b/.test(e)
-}
-
 /** 读取 store 里的账号，刷新即将过期的池内 token（仅刷 token，信息同步仍由渲染进程负责）。 */
 async function runMainPoolTokenRefreshTick(): Promise<number> {
   let nextRefreshAt = Date.now() + 60_000
@@ -2078,7 +2054,7 @@ async function runMainPoolTokenRefreshTick(): Promise<number> {
     for (const [id, acc] of Object.entries(data.accounts)) {
       const creds = acc?.credentials
       if (!creds?.refreshToken) continue
-      if (isBannedAccountErrorMain(acc.lastError)) continue
+      if (isBannedAccountError(acc.lastError, false)) continue
       const expiresAt = creds.expiresAt
       // 只刷"即将过期/已过期"的；没有 expiresAt 的跳过（无从判断）
       if (!expiresAt || !Number.isFinite(expiresAt)) continue
@@ -3498,405 +3474,394 @@ app.whenReady().then(async () => {
     let completed = 0
     let success = 0
     let failed = 0
-
-    // worker 完成后立即取下一项；信息查询另受共享协调器限制。
-    let lastProgressAt = 0
-    const reportProgress = (): void => {
-      if (Date.now() - lastProgressAt < 120 && completed < accounts.length) return
-      lastProgressAt = Date.now()
-      mainWindow?.webContents.send('background-refresh-progress', { completed, total: accounts.length, success, failed })
-    }
     await mapConcurrent(accounts, tokenRefreshConcurrency(concurrency), async (account) => {
       if (accountWork.paused) return
+
+      if (account.id && poolRefreshInFlightIds.has(account.id)) {
+        return
+      }
+      if (account.id) poolRefreshInFlightIds.add(account.id)
       try {
-        if (account.id && poolRefreshInFlightIds.has(account.id)) {
-          return
+        const { refreshToken, clientId, clientSecret, region, startUrl, authMethod, accessToken, provider } =
+          account.credentials
+        const needsTokenRefresh = account.needsTokenRefresh !== false // 默认为 true（兼容旧版本）
+
+        // 查询账号绑定的代理（从主进程账号池）
+        const boundProxyUrl = proxyServer
+          ? proxyServer.getAccountPool().getAccount(account.id)?.proxyUrl
+          : undefined
+
+        // 确定正确的 idp
+        let idp = 'BuilderId'
+        if (authMethod === 'social') {
+          idp = provider || account.idp || 'BuilderId'
+        } else if (provider) {
+          idp = provider
         }
-        if (account.id) poolRefreshInFlightIds.add(account.id)
-        try {
-          const { refreshToken, clientId, clientSecret, region, startUrl, authMethod, accessToken, provider } =
-            account.credentials
-          const needsTokenRefresh = account.needsTokenRefresh !== false // 默认为 true（兼容旧版本）
 
-          // 查询账号绑定的代理（从主进程账号池）
-          const boundProxyUrl = proxyServer
-            ? proxyServer.getAccountPool().getAccount(account.id)?.proxyUrl
-            : undefined
+        let newAccessToken = accessToken
+        let newRefreshToken = refreshToken
+        let newExpiresIn: number | undefined
+        let newExpiresAt: number | undefined
 
-          // 确定正确的 idp
-          let idp = 'BuilderId'
-          if (authMethod === 'social') {
-            idp = provider || account.idp || 'BuilderId'
-          } else if (provider) {
-            idp = provider
-          }
-
-          let newAccessToken = accessToken
-          let newRefreshToken = refreshToken
-          let newExpiresIn: number | undefined
-          let newExpiresAt: number | undefined
-
-          // 只有需要刷新 Token 时才刷新
-          if (needsTokenRefresh) {
-            if (!refreshToken) {
-              failed++
-              completed++
-              mainWindow?.webContents.send('background-refresh-result', { id: account.id, success: false,
-              expectedRefreshToken: account.credentials.refreshToken, error: '缺少 Refresh Token' })
-              return
-            }
-
-            // 刷新 Token（透传账号绑定代理）
-            const refreshResult = await refreshTokenByMethod(
-              refreshToken,
-              clientId || '',
-              clientSecret || '',
-              region || 'us-east-1',
-              authMethod,
-              boundProxyUrl
-            )
-
-            if (!refreshResult.success) {
-              failed++
-              completed++
-              // 通知渲染进程刷新失败
-              mainWindow?.webContents.send('background-refresh-result', {
-                id: account.id,
-                expectedRefreshToken: account.credentials.refreshToken,
-                success: false,
-                error: refreshResult.error
-              })
-              return
-            }
-
-            newAccessToken = refreshResult.accessToken || accessToken
-            newRefreshToken = refreshResult.refreshToken || refreshToken
-            newExpiresIn = refreshResult.expiresIn
-            newExpiresAt = newExpiresIn ? Date.now() + newExpiresIn * 1000 : undefined
-            commitAccountCredentials(account.id, {
-              accessToken: newAccessToken, refreshToken: newRefreshToken, expiresAt: newExpiresAt
-            }, refreshToken)
-
-            // 仅当该账号是 Kiro IDE 当前激活账号时，同步新 token 到磁盘 token 文件。
-            // 否则 IDE 在 ~50min 后会用磁盘上"被自动刷新作废"的旧 refreshToken 调 OIDC → 401 → logoutAndForget。
-            // 判定优先级（任一命中）：1) 磁盘 refresh 匹配账号  2) lastSwitchedAccountId 匹配
-            if (newAccessToken && newRefreshToken && newExpiresIn) {
-              try {
-                const diskToken = await readKiroAuthTokenFile()
-                const matchByRefresh = !!diskToken && diskToken.refreshToken === refreshToken
-                const matchByLastSwitch = lastSwitchedAccountId === account.id
-                if (matchByRefresh || matchByLastSwitch) {
-                  const resolvedProfileArn = resolveProfileArnForWrite({
-                    profileArn: diskToken?.profileArn,
-                    authMethod,
-                    provider,
-                    region
-                  })
-                  await writeKiroAuthTokenFile({
-                    accessToken: newAccessToken,
-                    refreshToken: newRefreshToken,
-                    expiresAtIso: new Date(Date.now() + newExpiresIn * 1000).toISOString(),
-                    authMethod: authMethod === 'social' ? 'social' : 'IdC',
-                    provider: provider || (diskToken?.provider as string | undefined) || 'BuilderId',
-                    region: region || diskToken?.region,
-              startUrl,
-                    // background-batch-refresh 没传 startUrl，但 disk 的 clientIdHash 不再变；
-                    // helper 会用默认 startUrl 计算同一 hash，写入的 client 注册文件路径也不会变
-                    clientId: clientId || undefined,
-                    clientSecret: clientSecret || undefined,
-                    profileArn: resolvedProfileArn
-                  })
-                  lastWrittenTokenSignature = `${newAccessToken}|${newRefreshToken}`
-                  if (account.id) lastSwitchedAccountId = account.id
-                  console.log(
-                    `[BackgroundRefresh] Synced refreshed token to Kiro IDE for account ${account.id}`
-                  )
-                  if (proactiveRenewalEnabled && account.id) {
-                    scheduleProactiveRenewal(account.id, Date.now() + newExpiresIn * 1000)
-                  }
-                }
-              } catch (e) {
-                console.warn(`[BackgroundRefresh] sync to IDE failed for ${account.id}:`, e)
-              }
-            }
-          }
-
-          // Enterprise 账号：后台刷新后自动获取 profileArn（BuilderId/Social 不需要调 API）
-          const existingProfileArn = account.profileArn || account.credentials?.profileArn
-          let resolvedBgProfileArn: string | undefined
-          const isEnt = (provider || account.idp) === 'Enterprise' || authMethod === 'external_idp'
-          if (!existingProfileArn && newAccessToken && isEnt) {
-            try {
-              resolvedBgProfileArn = await fetchEnterpriseProfileArn({
-                id: account.id || '',
-                accessToken: newAccessToken,
-                region: region || 'us-east-1',
-                provider: provider || account.idp,
-                authMethod: authMethod as 'IdC' | 'social' | 'idc' | 'external_idp' | undefined,
-                machineId: account.machineId
-              })
-              if (resolvedBgProfileArn) {
-                console.log(
-                  `[BackgroundRefresh] Enterprise profileArn auto-resolved: ${resolvedBgProfileArn} (${account.id})`
-                )
-              }
-            } catch (e) {
-              console.warn(
-                `[BackgroundRefresh] Failed to fetch Enterprise profileArn for ${account.id}:`,
-                e
-              )
-            }
-          }
-
-          if (resolvedBgProfileArn) commitAccountCredentials(account.id,
-            { profileArn: resolvedBgProfileArn }, newRefreshToken, resolvedBgProfileArn)
-
-          // 获取账号信息
-          if (!newAccessToken) {
+        // 只有需要刷新 Token 时才刷新
+        if (needsTokenRefresh) {
+          if (!refreshToken) {
             failed++
             completed++
             mainWindow?.webContents.send('background-refresh-result', { id: account.id, success: false,
-              expectedRefreshToken: account.credentials.refreshToken, error: '缺少 accessToken' })
+            expectedRefreshToken: account.credentials.refreshToken, error: '缺少 Refresh Token' })
             return
           }
 
-          const info = syncInfo
-            ? await fetchAccountInfo(
-                newAccessToken,
-                idp,
-                resolvedBgProfileArn || existingProfileArn,
-                account.machineId,
-                region
-              )
-            : undefined
+          // 刷新 Token（透传账号绑定代理）
+          const refreshResult = await refreshTokenByMethod(
+            refreshToken,
+            clientId || '',
+            clientSecret || '',
+            region || 'us-east-1',
+            authMethod,
+            boundProxyUrl
+          )
 
-          // 根据 syncInfo 决定是否检测账户信息
-          let parsedUsage:
-            | {
-                current: number
-                limit: number
-                baseCurrent: number
-                baseLimit: number
-                freeTrialCurrent: number
-                freeTrialLimit: number
-                freeTrialExpiry?: string
-                bonuses: Array<{
-                  code: string
-                  name: string
-                  current: number
-                  limit: number
-                  expiresAt?: string
-                }>
-                nextResetDate?: string
-                resourceDetail?: {
-                  displayName?: string
-                  displayNamePlural?: string
-                  resourceType?: string
-                  currency?: string
-                  unit?: string
-                  overageRate?: number
-                  overageCap?: number
-                  overageEnabled?: boolean
+          if (!refreshResult.success) {
+            failed++
+            completed++
+            // 通知渲染进程刷新失败
+            mainWindow?.webContents.send('background-refresh-result', {
+              id: account.id,
+              expectedRefreshToken: account.credentials.refreshToken,
+              success: false,
+              error: refreshResult.error
+            })
+            return
+          }
+
+          newAccessToken = refreshResult.accessToken || accessToken
+          newRefreshToken = refreshResult.refreshToken || refreshToken
+          newExpiresIn = refreshResult.expiresIn
+          newExpiresAt = newExpiresIn ? Date.now() + newExpiresIn * 1000 : undefined
+          commitAccountCredentials(account.id, {
+            accessToken: newAccessToken, refreshToken: newRefreshToken, expiresAt: newExpiresAt
+          }, refreshToken)
+
+          // 仅当该账号是 Kiro IDE 当前激活账号时，同步新 token 到磁盘 token 文件。
+          // 否则 IDE 在 ~50min 后会用磁盘上"被自动刷新作废"的旧 refreshToken 调 OIDC → 401 → logoutAndForget。
+          // 判定优先级（任一命中）：1) 磁盘 refresh 匹配账号  2) lastSwitchedAccountId 匹配
+          if (newAccessToken && newRefreshToken && newExpiresIn) {
+            try {
+              const diskToken = await readKiroAuthTokenFile()
+              const matchByRefresh = !!diskToken && diskToken.refreshToken === refreshToken
+              const matchByLastSwitch = lastSwitchedAccountId === account.id
+              if (matchByRefresh || matchByLastSwitch) {
+                const resolvedProfileArn = resolveProfileArnForWrite({
+                  profileArn: diskToken?.profileArn,
+                  authMethod,
+                  provider,
+                  region
+                })
+                await writeKiroAuthTokenFile({
+                  accessToken: newAccessToken,
+                  refreshToken: newRefreshToken,
+                  expiresAtIso: new Date(Date.now() + newExpiresIn * 1000).toISOString(),
+                  authMethod: authMethod === 'social' ? 'social' : 'IdC',
+                  provider: provider || (diskToken?.provider as string | undefined) || 'BuilderId',
+                  region: region || diskToken?.region,
+            startUrl,
+                  // background-batch-refresh 没传 startUrl，但 disk 的 clientIdHash 不再变；
+                  // helper 会用默认 startUrl 计算同一 hash，写入的 client 注册文件路径也不会变
+                  clientId: clientId || undefined,
+                  clientSecret: clientSecret || undefined,
+                  profileArn: resolvedProfileArn
+                })
+                lastWrittenTokenSignature = `${newAccessToken}|${newRefreshToken}`
+                if (account.id) lastSwitchedAccountId = account.id
+                console.log(
+                  `[BackgroundRefresh] Synced refreshed token to Kiro IDE for account ${account.id}`
+                )
+                if (proactiveRenewalEnabled && account.id) {
+                  scheduleProactiveRenewal(account.id, Date.now() + newExpiresIn * 1000)
                 }
               }
-            | undefined
-          let userInfoData: UserInfoResponse | undefined
-          let subscriptionData:
-            | {
-                type: string
-                title: string
-                daysRemaining?: number
-                expiresAt?: number
-                overageCapability?: string
-                upgradeCapability?: string
-                subscriptionManagementTarget?: string
-              }
-            | undefined
-          let status = 'active'
-          let errorMessage: string | undefined
+            } catch (e) {
+              console.warn(`[BackgroundRefresh] sync to IDE failed for ${account.id}:`, e)
+            }
+          }
+        }
 
-          if (syncInfo) {
-            // 调用 getUsageAndLimits API（根据配置选择 REST 或 CBOR 格式）
-            try {
+        // Enterprise 账号：后台刷新后自动获取 profileArn（BuilderId/Social 不需要调 API）
+        const existingProfileArn = account.profileArn || account.credentials?.profileArn
+        let resolvedBgProfileArn: string | undefined
+        const isEnt = (provider || account.idp) === 'Enterprise' || authMethod === 'external_idp'
+        if (!existingProfileArn && newAccessToken && isEnt) {
+          try {
+            resolvedBgProfileArn = await fetchEnterpriseProfileArn({
+              id: account.id || '',
+              accessToken: newAccessToken,
+              region: region || 'us-east-1',
+              provider: provider || account.idp,
+              authMethod: authMethod as 'IdC' | 'social' | 'idc' | 'external_idp' | undefined,
+              machineId: account.machineId
+            })
+            if (resolvedBgProfileArn) {
               console.log(
-                `[BackgroundRefresh] Account ${account.id} machineId: ${account.machineId || 'undefined'}`
+                `[BackgroundRefresh] Enterprise profileArn auto-resolved: ${resolvedBgProfileArn} (${account.id})`
               )
-              if (info!.usage.status === 'rejected') throw info!.usage.reason
-              const rawUsage = info!.usage.value
+            }
+          } catch (e) {
+            console.warn(
+              `[BackgroundRefresh] Failed to fetch Enterprise profileArn for ${account.id}:`,
+              e
+            )
+          }
+        }
 
-              // 解析使用量数据
-              const creditUsage = rawUsage.usageBreakdownList?.find((b) => b.resourceType === 'CREDIT')
-              const baseCurrent =
-                creditUsage?.currentUsageWithPrecision ?? creditUsage?.currentUsage ?? 0
-              const baseLimit = creditUsage?.usageLimitWithPrecision ?? creditUsage?.usageLimit ?? 0
-              let freeTrialCurrent = 0
-              let freeTrialLimit = 0
-              let freeTrialExpiry: string | undefined
-              if (creditUsage?.freeTrialInfo?.freeTrialStatus === 'ACTIVE') {
-                freeTrialCurrent =
-                  creditUsage.freeTrialInfo.currentUsageWithPrecision ??
-                  creditUsage.freeTrialInfo.currentUsage ??
-                  0
-                freeTrialLimit =
-                  creditUsage.freeTrialInfo.usageLimitWithPrecision ??
-                  creditUsage.freeTrialInfo.usageLimit ??
-                  0
-                freeTrialExpiry = creditUsage.freeTrialInfo.freeTrialExpiry
-              }
-              const bonuses: Array<{
+        if (resolvedBgProfileArn) commitAccountCredentials(account.id,
+          { profileArn: resolvedBgProfileArn }, newRefreshToken, resolvedBgProfileArn)
+
+        // 获取账号信息
+        if (!newAccessToken) {
+          failed++
+          completed++
+          mainWindow?.webContents.send('background-refresh-result', { id: account.id, success: false,
+            expectedRefreshToken: account.credentials.refreshToken, error: '缺少 accessToken' })
+          return
+        }
+
+        const info = syncInfo
+          ? await fetchAccountInfo(
+              newAccessToken,
+              idp,
+              resolvedBgProfileArn || existingProfileArn,
+              account.machineId,
+              region
+            )
+          : undefined
+
+        // 根据 syncInfo 决定是否检测账户信息
+        let parsedUsage:
+          | {
+              current: number
+              limit: number
+              baseCurrent: number
+              baseLimit: number
+              freeTrialCurrent: number
+              freeTrialLimit: number
+              freeTrialExpiry?: string
+              bonuses: Array<{
                 code: string
                 name: string
                 current: number
                 limit: number
                 expiresAt?: string
-              }> = []
-              if (creditUsage?.bonuses) {
-                for (const bonus of creditUsage.bonuses) {
-                  if (bonus.status === 'ACTIVE') {
-                    bonuses.push({
-                      code: bonus.bonusCode || '',
-                      name: bonus.displayName || '',
-                      current: bonus.currentUsageWithPrecision ?? bonus.currentUsage ?? 0,
-                      limit: bonus.usageLimitWithPrecision ?? bonus.usageLimit ?? 0,
-                      expiresAt: bonus.expiresAt
-                    })
-                  }
-                }
-              }
-              const totalLimit =
-                baseLimit + freeTrialLimit + bonuses.reduce((sum, b) => sum + b.limit, 0)
-              const totalCurrent =
-                baseCurrent + freeTrialCurrent + bonuses.reduce((sum, b) => sum + b.current, 0)
-
-              parsedUsage = {
-                current: totalCurrent,
-                limit: totalLimit,
-                baseCurrent,
-                baseLimit,
-                freeTrialCurrent,
-                freeTrialLimit,
-                freeTrialExpiry,
-                bonuses,
-                nextResetDate: rawUsage.nextDateReset,
-                resourceDetail: creditUsage
-                  ? {
-                      displayName: creditUsage.displayName,
-                      displayNamePlural: (creditUsage as { displayNamePlural?: string })
-                        .displayNamePlural,
-                      resourceType: creditUsage.resourceType,
-                      currency: (creditUsage as { currency?: string }).currency,
-                      unit: (creditUsage as { unit?: string }).unit,
-                      overageRate: (creditUsage as { overageRate?: number }).overageRate,
-                      overageCap: (creditUsage as { overageCap?: number }).overageCap,
-                      overageEnabled:
-                        rawUsage.overageConfiguration?.overageStatus === 'ENABLED' ||
-                        rawUsage.overageConfiguration?.overageEnabled === true
-                    }
-                  : undefined
-              }
-
-              // 解析订阅信息（注意检查顺序：先检查更具体的类型）
-              const subscriptionTitle = rawUsage.subscriptionInfo?.subscriptionTitle || 'Free'
-              let subscriptionType = 'Free'
-              const titleUpper = subscriptionTitle.toUpperCase()
-              if (
-                titleUpper.includes('PRO+') ||
-                titleUpper.includes('PRO_PLUS') ||
-                titleUpper.includes('PROPLUS')
-              ) {
-                subscriptionType = 'Pro_Plus'
-              } else if (titleUpper.includes('POWER')) {
-                subscriptionType = 'Enterprise'
-              } else if (titleUpper.includes('PRO')) {
-                subscriptionType = 'Pro'
-              } else if (titleUpper.includes('ENTERPRISE')) {
-                subscriptionType = 'Enterprise'
-              } else if (titleUpper.includes('TEAMS')) {
-                subscriptionType = 'Teams'
-              }
-
-              // 计算剩余天数和到期时间
-              let daysRemaining: number | undefined
-              let expiresAt: number | undefined
-              if (rawUsage.nextDateReset) {
-                expiresAt = new Date(rawUsage.nextDateReset).getTime()
-                daysRemaining = Math.max(0, Math.ceil((expiresAt - Date.now()) / (1000 * 60 * 60 * 24)))
-              }
-
-              subscriptionData = {
-                type: subscriptionType,
-                title: subscriptionTitle,
-                daysRemaining,
-                expiresAt,
-                overageCapability: rawUsage.subscriptionInfo?.overageCapability,
-                upgradeCapability: rawUsage.subscriptionInfo?.upgradeCapability,
-                subscriptionManagementTarget: rawUsage.subscriptionInfo?.subscriptionManagementTarget
-              }
-            } catch (apiError) {
-              const errMsg = apiError instanceof Error ? apiError.message : String(apiError)
-              console.log(`[BackgroundRefresh] Usage API error for ${account.id}:`, errMsg)
-              status = 'error'
-              errorMessage = errMsg
-              if (errMsg.includes('AccountSuspendedException') || errMsg.includes('423')) {
-                status = 'error'
-                errorMessage = errMsg
+              }>
+              nextResetDate?: string
+              resourceDetail?: {
+                displayName?: string
+                displayNamePlural?: string
+                resourceType?: string
+                currency?: string
+                unit?: string
+                overageRate?: number
+                overageCap?: number
+                overageEnabled?: boolean
               }
             }
+          | undefined
+        let userInfoData: UserInfoResponse | undefined
+        let subscriptionData:
+          | {
+              type: string
+              title: string
+              daysRemaining?: number
+              expiresAt?: number
+              overageCapability?: string
+              upgradeCapability?: string
+              subscriptionManagementTarget?: string
+            }
+          | undefined
+        let status = 'active'
+        let errorMessage: string | undefined
 
-            // 调用 GetUserInfo API 获取用户状态
-            try {
-              if (info!.userInfo.status === 'rejected') throw info!.userInfo.reason
-              userInfoData = info!.userInfo.value
-            } catch (apiError) {
-              const errMsg = apiError instanceof Error ? apiError.message : String(apiError)
-              if (errMsg.includes('AccountSuspendedException') || errMsg.includes('423')) {
-                status = 'error'
-                errorMessage = errMsg
+        if (syncInfo) {
+          // 调用 getUsageAndLimits API（根据配置选择 REST 或 CBOR 格式）
+          try {
+            console.log(
+              `[BackgroundRefresh] Account ${account.id} machineId: ${account.machineId || 'undefined'}`
+            )
+            if (info!.usage.status === 'rejected') throw info!.usage.reason
+            const rawUsage = info!.usage.value
+
+            // 解析使用量数据
+            const creditUsage = rawUsage.usageBreakdownList?.find((b) => b.resourceType === 'CREDIT')
+            const baseCurrent =
+              creditUsage?.currentUsageWithPrecision ?? creditUsage?.currentUsage ?? 0
+            const baseLimit = creditUsage?.usageLimitWithPrecision ?? creditUsage?.usageLimit ?? 0
+            let freeTrialCurrent = 0
+            let freeTrialLimit = 0
+            let freeTrialExpiry: string | undefined
+            if (creditUsage?.freeTrialInfo?.freeTrialStatus === 'ACTIVE') {
+              freeTrialCurrent =
+                creditUsage.freeTrialInfo.currentUsageWithPrecision ??
+                creditUsage.freeTrialInfo.currentUsage ??
+                0
+              freeTrialLimit =
+                creditUsage.freeTrialInfo.usageLimitWithPrecision ??
+                creditUsage.freeTrialInfo.usageLimit ??
+                0
+              freeTrialExpiry = creditUsage.freeTrialInfo.freeTrialExpiry
+            }
+            const bonuses: Array<{
+              code: string
+              name: string
+              current: number
+              limit: number
+              expiresAt?: string
+            }> = []
+            if (creditUsage?.bonuses) {
+              for (const bonus of creditUsage.bonuses) {
+                if (bonus.status === 'ACTIVE') {
+                  bonuses.push({
+                    code: bonus.bonusCode || '',
+                    name: bonus.displayName || '',
+                    current: bonus.currentUsageWithPrecision ?? bonus.currentUsage ?? 0,
+                    limit: bonus.usageLimitWithPrecision ?? bonus.usageLimit ?? 0,
+                    expiresAt: bonus.expiresAt
+                  })
+                }
               }
+            }
+            const totalLimit =
+              baseLimit + freeTrialLimit + bonuses.reduce((sum, b) => sum + b.limit, 0)
+            const totalCurrent =
+              baseCurrent + freeTrialCurrent + bonuses.reduce((sum, b) => sum + b.current, 0)
+
+            parsedUsage = {
+              current: totalCurrent,
+              limit: totalLimit,
+              baseCurrent,
+              baseLimit,
+              freeTrialCurrent,
+              freeTrialLimit,
+              freeTrialExpiry,
+              bonuses,
+              nextResetDate: rawUsage.nextDateReset,
+              resourceDetail: creditUsage
+                ? {
+                    displayName: creditUsage.displayName,
+                    displayNamePlural: (creditUsage as { displayNamePlural?: string })
+                      .displayNamePlural,
+                    resourceType: creditUsage.resourceType,
+                    currency: (creditUsage as { currency?: string }).currency,
+                    unit: (creditUsage as { unit?: string }).unit,
+                    overageRate: (creditUsage as { overageRate?: number }).overageRate,
+                    overageCap: (creditUsage as { overageCap?: number }).overageCap,
+                    overageEnabled:
+                      rawUsage.overageConfiguration?.overageStatus === 'ENABLED' ||
+                      rawUsage.overageConfiguration?.overageEnabled === true
+                  }
+                : undefined
+            }
+
+            // 解析订阅信息（注意检查顺序：先检查更具体的类型）
+            const subscriptionTitle = rawUsage.subscriptionInfo?.subscriptionTitle || 'Free'
+            let subscriptionType = 'Free'
+            const titleUpper = subscriptionTitle.toUpperCase()
+            if (
+              titleUpper.includes('PRO+') ||
+              titleUpper.includes('PRO_PLUS') ||
+              titleUpper.includes('PROPLUS')
+            ) {
+              subscriptionType = 'Pro_Plus'
+            } else if (titleUpper.includes('POWER')) {
+              subscriptionType = 'Enterprise'
+            } else if (titleUpper.includes('PRO')) {
+              subscriptionType = 'Pro'
+            } else if (titleUpper.includes('ENTERPRISE')) {
+              subscriptionType = 'Enterprise'
+            } else if (titleUpper.includes('TEAMS')) {
+              subscriptionType = 'Teams'
+            }
+
+            // 计算剩余天数和到期时间
+            let daysRemaining: number | undefined
+            let expiresAt: number | undefined
+            if (rawUsage.nextDateReset) {
+              expiresAt = new Date(rawUsage.nextDateReset).getTime()
+              daysRemaining = Math.max(0, Math.ceil((expiresAt - Date.now()) / (1000 * 60 * 60 * 24)))
+            }
+
+            subscriptionData = {
+              type: subscriptionType,
+              title: subscriptionTitle,
+              daysRemaining,
+              expiresAt,
+              overageCapability: rawUsage.subscriptionInfo?.overageCapability,
+              upgradeCapability: rawUsage.subscriptionInfo?.upgradeCapability,
+              subscriptionManagementTarget: rawUsage.subscriptionInfo?.subscriptionManagementTarget
+            }
+          } catch (apiError) {
+            const errMsg = apiError instanceof Error ? apiError.message : String(apiError)
+            console.log(`[BackgroundRefresh] Usage API error for ${account.id}:`, errMsg)
+            status = 'error'
+            errorMessage = errMsg
+            if (errMsg.includes('AccountSuspendedException') || errMsg.includes('423')) {
+              status = 'error'
+              errorMessage = errMsg
             }
           }
 
-          success++
-          completed++
-
-          // 通知渲染进程更新账号
-          mainWindow?.webContents.send('background-refresh-result', {
-            id: account.id,
-            expectedRefreshToken: account.credentials.refreshToken,
-            success: true,
-            data: {
-              ...(needsTokenRefresh
-                ? {
-                    accessToken: newAccessToken,
-                    refreshToken: newRefreshToken,
-                    expiresIn: newExpiresIn,
-                    expiresAt: newExpiresAt
-                  }
-                : {}),
-              profileArn: resolvedBgProfileArn || undefined,
-              usage: parsedUsage,
-              subscription: subscriptionData,
-              userInfo: syncInfo ? userInfoData : undefined,
-              status,
-              errorMessage
+          // 调用 GetUserInfo API 获取用户状态
+          try {
+            if (info!.userInfo.status === 'rejected') throw info!.userInfo.reason
+            userInfoData = info!.userInfo.value
+          } catch (apiError) {
+            const errMsg = apiError instanceof Error ? apiError.message : String(apiError)
+            if (errMsg.includes('AccountSuspendedException') || errMsg.includes('423')) {
+              status = 'error'
+              errorMessage = errMsg
             }
-          })
-        } catch (e) {
-          failed++
-          completed++
-          mainWindow?.webContents.send('background-refresh-result', {
-            id: account.id,
-            success: false,
-            error: e instanceof Error ? e.message : 'Unknown error'
-          })
-        } finally {
-          if (account.id) poolRefreshInFlightIds.delete(account.id)
+          }
         }
+
+        success++
+        completed++
+
+        // 通知渲染进程更新账号
+        mainWindow?.webContents.send('background-refresh-result', {
+          id: account.id,
+          expectedRefreshToken: account.credentials.refreshToken,
+          success: true,
+          data: {
+            ...(needsTokenRefresh
+              ? {
+                  accessToken: newAccessToken,
+                  refreshToken: newRefreshToken,
+                  expiresIn: newExpiresIn,
+                  expiresAt: newExpiresAt
+                }
+              : {}),
+            profileArn: resolvedBgProfileArn || undefined,
+            usage: parsedUsage,
+            subscription: subscriptionData,
+            userInfo: syncInfo ? userInfoData : undefined,
+            status,
+            errorMessage
+          }
+        })
+      } catch (e) {
+        failed++
+        completed++
+        mainWindow?.webContents.send('background-refresh-result', {
+          id: account.id,
+          success: false,
+          error: e instanceof Error ? e.message : 'Unknown error'
+        })
       } finally {
-        reportProgress()
+        if (account.id) poolRefreshInFlightIds.delete(account.id)
       }
+
     })
-    mainWindow?.webContents.send('background-refresh-progress', { completed, total: accounts.length, success, failed })
 
     if (!mainWindow || mainWindow.isDestroyed()) flushAccountData()
     console.log(`[BackgroundRefresh] Completed: ${success} success, ${failed} failed`)
@@ -3938,298 +3903,277 @@ app.whenReady().then(async () => {
         let completed = 0
         let success = 0
         let failed = 0
-
-        // 使用连续 worker，避免慢请求阻塞整个下一批。
-        let lastProgressAt = 0
-        const reportProgress = (): void => {
-          if (Date.now() - lastProgressAt < 120 && completed < accounts.length) return
-          lastProgressAt = Date.now()
-          mainWindow?.webContents.send('background-check-progress', {
-            completed,
-            total: accounts.length,
-            success,
-            failed
-          })
-        }
         await mapConcurrent(accounts, tokenRefreshConcurrency(concurrency), async (account) => {
           if (accountWork.paused) return
+
           try {
-            try {
-              const { accessToken, authMethod, provider } = account.credentials
+            const { accessToken, authMethod, provider } = account.credentials
 
-              if (!accessToken) {
-                failed++
-                completed++
-                mainWindow?.webContents.send('background-check-result', {
-                  id: account.id,
-                  success: false,
-                  error: '缺少 accessToken'
-                })
-                return
-              }
-
-              // 确定 idp
-              let idp = account.idp || 'BuilderId'
-              if (authMethod === 'social' && provider) {
-                idp = provider
-              }
-
-              // 调用 API 获取用量和用户信息（根据配置选择 REST 或 CBOR 格式）
-              const { usage: usageRes, userInfo: userInfoRes } = await fetchAccountInfo(
-                accessToken,
-                idp,
-                undefined,
-                undefined,
-                account.credentials.region,
-                account.email
-              )
-
-              // 解析响应（kiroApiRequest 直接返回数据或抛出异常）
-              let usageData: {
-                current: number
-                limit: number
-                baseCurrent?: number
-                baseLimit?: number
-                freeTrialCurrent?: number
-                freeTrialLimit?: number
-                freeTrialExpiry?: string
-                bonuses?: Array<{
-                  code: string
-                  name: string
-                  current: number
-                  limit: number
-                  expiresAt?: string
-                }>
-                nextResetDate?: string
-              } | null = null
-              let subscriptionData: {
-                type: string
-                title: string
-                daysRemaining?: number
-                expiresAt?: number
-                overageCapability?: string
-                upgradeCapability?: string
-                subscriptionManagementTarget?: string
-              } | null = null
-              let resourceDetail:
-                | {
-                    displayName?: string
-                    displayNamePlural?: string
-                    resourceType?: string
-                    currency?: string
-                    unit?: string
-                    overageRate?: number
-                    overageCap?: number
-                    overageEnabled?: boolean
-                  }
-                | undefined
-              let userInfoData: {
-                email?: string
-                userId?: string
-                status?: string
-              } | null = null
-              let status = 'active'
-              let errorMessage: string | undefined
-
-              // 处理用量响应
-              if (usageRes.status === 'fulfilled') {
-                const rawUsage = usageRes.value
-                // 解析 Credits 使用量（和单个检查一致）
-                const creditUsage = rawUsage.usageBreakdownList?.find(
-                  (b) => b.resourceType === 'CREDIT' || b.displayName === 'Credits'
-                )
-
-                const baseCurrent =
-                  creditUsage?.currentUsageWithPrecision ?? creditUsage?.currentUsage ?? 0
-                const baseLimit = creditUsage?.usageLimitWithPrecision ?? creditUsage?.usageLimit ?? 0
-                let freeTrialCurrent = 0
-                let freeTrialLimit = 0
-                let freeTrialExpiry: string | undefined
-                if (creditUsage?.freeTrialInfo?.freeTrialStatus === 'ACTIVE') {
-                  freeTrialLimit =
-                    creditUsage.freeTrialInfo.usageLimitWithPrecision ??
-                    creditUsage.freeTrialInfo.usageLimit ??
-                    0
-                  freeTrialCurrent =
-                    creditUsage.freeTrialInfo.currentUsageWithPrecision ??
-                    creditUsage.freeTrialInfo.currentUsage ??
-                    0
-                  freeTrialExpiry = creditUsage.freeTrialInfo.freeTrialExpiry
-                }
-
-                // 解析 bonuses
-                const bonuses: Array<{
-                  code: string
-                  name: string
-                  current: number
-                  limit: number
-                  expiresAt?: string
-                }> = []
-                if (creditUsage?.bonuses) {
-                  for (const bonus of creditUsage.bonuses) {
-                    if (bonus.status === 'ACTIVE') {
-                      bonuses.push({
-                        code: bonus.bonusCode || '',
-                        name: bonus.displayName || '',
-                        current: bonus.currentUsageWithPrecision ?? bonus.currentUsage ?? 0,
-                        limit: bonus.usageLimitWithPrecision ?? bonus.usageLimit ?? 0,
-                        expiresAt: bonus.expiresAt
-                      })
-                    }
-                  }
-                }
-
-                const totalLimit =
-                  baseLimit + freeTrialLimit + bonuses.reduce((sum, b) => sum + b.limit, 0)
-                const totalCurrent =
-                  baseCurrent + freeTrialCurrent + bonuses.reduce((sum, b) => sum + b.current, 0)
-
-                usageData = {
-                  current: totalCurrent,
-                  limit: totalLimit,
-                  baseCurrent,
-                  baseLimit,
-                  freeTrialCurrent,
-                  freeTrialLimit,
-                  freeTrialExpiry,
-                  bonuses,
-                  nextResetDate: rawUsage.nextDateReset
-                }
-
-                // 解析资源详情（含超额信息）
-                if (creditUsage) {
-                  resourceDetail = {
-                    displayName: creditUsage.displayName,
-                    displayNamePlural: (creditUsage as { displayNamePlural?: string })
-                      .displayNamePlural,
-                    resourceType: creditUsage.resourceType,
-                    currency: (creditUsage as { currency?: string }).currency,
-                    unit: (creditUsage as { unit?: string }).unit,
-                    overageRate: (creditUsage as { overageRate?: number }).overageRate,
-                    overageCap: (creditUsage as { overageCap?: number }).overageCap,
-                    overageEnabled:
-                      rawUsage.overageConfiguration?.overageStatus === 'ENABLED' ||
-                      rawUsage.overageConfiguration?.overageEnabled === true
-                  }
-                }
-
-                // 解析订阅信息（注意检查顺序：先检查更具体的类型）
-                const subscriptionTitle = rawUsage.subscriptionInfo?.subscriptionTitle ?? 'Free'
-                let subscriptionType = 'Free'
-                const titleUpper = subscriptionTitle.toUpperCase()
-                if (
-                  titleUpper.includes('PRO+') ||
-                  titleUpper.includes('PRO_PLUS') ||
-                  titleUpper.includes('PROPLUS')
-                ) {
-                  subscriptionType = 'Pro_Plus'
-                } else if (titleUpper.includes('POWER')) {
-                  subscriptionType = 'Enterprise'
-                } else if (titleUpper.includes('PRO')) {
-                  subscriptionType = 'Pro'
-                } else if (titleUpper.includes('ENTERPRISE')) {
-                  subscriptionType = 'Enterprise'
-                } else if (titleUpper.includes('TEAMS')) {
-                  subscriptionType = 'Teams'
-                }
-
-                // 计算剩余天数和到期时间
-                let daysRemaining: number | undefined
-                let expiresAt: number | undefined
-                if (rawUsage.nextDateReset) {
-                  expiresAt = new Date(rawUsage.nextDateReset).getTime()
-                  daysRemaining = Math.max(
-                    0,
-                    Math.ceil((expiresAt - Date.now()) / (1000 * 60 * 60 * 24))
-                  )
-                }
-
-                subscriptionData = {
-                  type: subscriptionType,
-                  title: subscriptionTitle,
-                  daysRemaining,
-                  expiresAt,
-                  overageCapability: rawUsage.subscriptionInfo?.overageCapability,
-                  upgradeCapability: rawUsage.subscriptionInfo?.upgradeCapability,
-                  subscriptionManagementTarget:
-                    rawUsage.subscriptionInfo?.subscriptionManagementTarget
-                }
-              } else if (usageRes.status === 'rejected') {
-                // API 调用失败（可能是封禁或 Token 过期）
-                const errorMsg = usageRes.reason?.message || String(usageRes.reason)
-                console.log(`[BackgroundCheck] Usage API failed for ${account.email}:`, errorMsg)
-                if (errorMsg.includes('AccountSuspendedException') || errorMsg.includes('423')) {
-                  status = 'error'
-                  errorMessage = errorMsg
-                } else if (errorMsg.includes('401')) {
-                  status = 'expired'
-                  errorMessage = 'Token 已过期，请刷新'
-                } else {
-                  status = 'error'
-                  errorMessage = errorMsg
-                }
-              }
-
-              // 处理用户信息响应
-              if (userInfoRes.status === 'fulfilled' && userInfoRes.value) {
-                const rawUserInfo = userInfoRes.value
-                userInfoData = {
-                  email: rawUserInfo.email,
-                  userId: rawUserInfo.userId,
-                  status: rawUserInfo.status
-                }
-                // 检查用户状态（Stale 视为正常，仅 Suspended/Disabled 等视为异常）
-                if (
-                  rawUserInfo.status &&
-                  rawUserInfo.status !== 'Active' &&
-                  rawUserInfo.status !== 'Stale' &&
-                  status !== 'error'
-                ) {
-                  status = 'error'
-                  errorMessage = `用户状态异常: ${rawUserInfo.status}`
-                }
-              } else if (userInfoRes.status === 'rejected') {
-                // GetUserInfo 失败（封禁错误会到这里）
-                const errMsg = userInfoRes.reason?.message || String(userInfoRes.reason)
-                if (errMsg.includes('423') || errMsg.includes('AccountSuspended')) {
-                  status = 'error'
-                  errorMessage = errMsg
-                }
-              }
-
-              success++
-              completed++
-
-              // 通知渲染进程更新账号
-              mainWindow?.webContents.send('background-check-result', {
-                id: account.id,
-                success: true,
-                data: {
-                  usage: usageData ? { ...usageData, resourceDetail } : null,
-                  subscription: subscriptionData,
-                  userInfo: userInfoData,
-                  status,
-                  errorMessage
-                }
-              })
-            } catch (e) {
+            if (!accessToken) {
               failed++
               completed++
               mainWindow?.webContents.send('background-check-result', {
                 id: account.id,
                 success: false,
-                error: e instanceof Error ? e.message : 'Unknown error'
+                error: '缺少 accessToken'
               })
+              return
             }
-          } finally {
-            reportProgress()
+
+            // 确定 idp
+            let idp = account.idp || 'BuilderId'
+            if (authMethod === 'social' && provider) {
+              idp = provider
+            }
+
+            // 调用 API 获取用量和用户信息（根据配置选择 REST 或 CBOR 格式）
+            const { usage: usageRes, userInfo: userInfoRes } = await fetchAccountInfo(
+              accessToken,
+              idp,
+              undefined,
+              undefined,
+              account.credentials.region,
+              account.email
+            )
+
+            // 解析响应（kiroApiRequest 直接返回数据或抛出异常）
+            let usageData: {
+              current: number
+              limit: number
+              baseCurrent?: number
+              baseLimit?: number
+              freeTrialCurrent?: number
+              freeTrialLimit?: number
+              freeTrialExpiry?: string
+              bonuses?: Array<{
+                code: string
+                name: string
+                current: number
+                limit: number
+                expiresAt?: string
+              }>
+              nextResetDate?: string
+            } | null = null
+            let subscriptionData: {
+              type: string
+              title: string
+              daysRemaining?: number
+              expiresAt?: number
+              overageCapability?: string
+              upgradeCapability?: string
+              subscriptionManagementTarget?: string
+            } | null = null
+            let resourceDetail:
+              | {
+                  displayName?: string
+                  displayNamePlural?: string
+                  resourceType?: string
+                  currency?: string
+                  unit?: string
+                  overageRate?: number
+                  overageCap?: number
+                  overageEnabled?: boolean
+                }
+              | undefined
+            let userInfoData: {
+              email?: string
+              userId?: string
+              status?: string
+            } | null = null
+            let status = 'active'
+            let errorMessage: string | undefined
+
+            // 处理用量响应
+            if (usageRes.status === 'fulfilled') {
+              const rawUsage = usageRes.value
+              // 解析 Credits 使用量（和单个检查一致）
+              const creditUsage = rawUsage.usageBreakdownList?.find(
+                (b) => b.resourceType === 'CREDIT' || b.displayName === 'Credits'
+              )
+
+              const baseCurrent =
+                creditUsage?.currentUsageWithPrecision ?? creditUsage?.currentUsage ?? 0
+              const baseLimit = creditUsage?.usageLimitWithPrecision ?? creditUsage?.usageLimit ?? 0
+              let freeTrialCurrent = 0
+              let freeTrialLimit = 0
+              let freeTrialExpiry: string | undefined
+              if (creditUsage?.freeTrialInfo?.freeTrialStatus === 'ACTIVE') {
+                freeTrialLimit =
+                  creditUsage.freeTrialInfo.usageLimitWithPrecision ??
+                  creditUsage.freeTrialInfo.usageLimit ??
+                  0
+                freeTrialCurrent =
+                  creditUsage.freeTrialInfo.currentUsageWithPrecision ??
+                  creditUsage.freeTrialInfo.currentUsage ??
+                  0
+                freeTrialExpiry = creditUsage.freeTrialInfo.freeTrialExpiry
+              }
+
+              // 解析 bonuses
+              const bonuses: Array<{
+                code: string
+                name: string
+                current: number
+                limit: number
+                expiresAt?: string
+              }> = []
+              if (creditUsage?.bonuses) {
+                for (const bonus of creditUsage.bonuses) {
+                  if (bonus.status === 'ACTIVE') {
+                    bonuses.push({
+                      code: bonus.bonusCode || '',
+                      name: bonus.displayName || '',
+                      current: bonus.currentUsageWithPrecision ?? bonus.currentUsage ?? 0,
+                      limit: bonus.usageLimitWithPrecision ?? bonus.usageLimit ?? 0,
+                      expiresAt: bonus.expiresAt
+                    })
+                  }
+                }
+              }
+
+              const totalLimit =
+                baseLimit + freeTrialLimit + bonuses.reduce((sum, b) => sum + b.limit, 0)
+              const totalCurrent =
+                baseCurrent + freeTrialCurrent + bonuses.reduce((sum, b) => sum + b.current, 0)
+
+              usageData = {
+                current: totalCurrent,
+                limit: totalLimit,
+                baseCurrent,
+                baseLimit,
+                freeTrialCurrent,
+                freeTrialLimit,
+                freeTrialExpiry,
+                bonuses,
+                nextResetDate: rawUsage.nextDateReset
+              }
+
+              // 解析资源详情（含超额信息）
+              if (creditUsage) {
+                resourceDetail = {
+                  displayName: creditUsage.displayName,
+                  displayNamePlural: (creditUsage as { displayNamePlural?: string })
+                    .displayNamePlural,
+                  resourceType: creditUsage.resourceType,
+                  currency: (creditUsage as { currency?: string }).currency,
+                  unit: (creditUsage as { unit?: string }).unit,
+                  overageRate: (creditUsage as { overageRate?: number }).overageRate,
+                  overageCap: (creditUsage as { overageCap?: number }).overageCap,
+                  overageEnabled:
+                    rawUsage.overageConfiguration?.overageStatus === 'ENABLED' ||
+                    rawUsage.overageConfiguration?.overageEnabled === true
+                }
+              }
+
+              // 解析订阅信息（注意检查顺序：先检查更具体的类型）
+              const subscriptionTitle = rawUsage.subscriptionInfo?.subscriptionTitle ?? 'Free'
+              let subscriptionType = 'Free'
+              const titleUpper = subscriptionTitle.toUpperCase()
+              if (
+                titleUpper.includes('PRO+') ||
+                titleUpper.includes('PRO_PLUS') ||
+                titleUpper.includes('PROPLUS')
+              ) {
+                subscriptionType = 'Pro_Plus'
+              } else if (titleUpper.includes('POWER')) {
+                subscriptionType = 'Enterprise'
+              } else if (titleUpper.includes('PRO')) {
+                subscriptionType = 'Pro'
+              } else if (titleUpper.includes('ENTERPRISE')) {
+                subscriptionType = 'Enterprise'
+              } else if (titleUpper.includes('TEAMS')) {
+                subscriptionType = 'Teams'
+              }
+
+              // 计算剩余天数和到期时间
+              let daysRemaining: number | undefined
+              let expiresAt: number | undefined
+              if (rawUsage.nextDateReset) {
+                expiresAt = new Date(rawUsage.nextDateReset).getTime()
+                daysRemaining = Math.max(
+                  0,
+                  Math.ceil((expiresAt - Date.now()) / (1000 * 60 * 60 * 24))
+                )
+              }
+
+              subscriptionData = {
+                type: subscriptionType,
+                title: subscriptionTitle,
+                daysRemaining,
+                expiresAt,
+                overageCapability: rawUsage.subscriptionInfo?.overageCapability,
+                upgradeCapability: rawUsage.subscriptionInfo?.upgradeCapability,
+                subscriptionManagementTarget:
+                  rawUsage.subscriptionInfo?.subscriptionManagementTarget
+              }
+            } else if (usageRes.status === 'rejected') {
+              // API 调用失败（可能是封禁或 Token 过期）
+              const errorMsg = usageRes.reason?.message || String(usageRes.reason)
+              console.log(`[BackgroundCheck] Usage API failed for ${account.email}:`, errorMsg)
+              if (errorMsg.includes('AccountSuspendedException') || errorMsg.includes('423')) {
+                status = 'error'
+                errorMessage = errorMsg
+              } else if (errorMsg.includes('401')) {
+                status = 'expired'
+                errorMessage = 'Token 已过期，请刷新'
+              } else {
+                status = 'error'
+                errorMessage = errorMsg
+              }
+            }
+
+            // 处理用户信息响应
+            if (userInfoRes.status === 'fulfilled' && userInfoRes.value) {
+              const rawUserInfo = userInfoRes.value
+              userInfoData = {
+                email: rawUserInfo.email,
+                userId: rawUserInfo.userId,
+                status: rawUserInfo.status
+              }
+              // 检查用户状态（Stale 视为正常，仅 Suspended/Disabled 等视为异常）
+              if (
+                rawUserInfo.status &&
+                rawUserInfo.status !== 'Active' &&
+                rawUserInfo.status !== 'Stale' &&
+                status !== 'error'
+              ) {
+                status = 'error'
+                errorMessage = `用户状态异常: ${rawUserInfo.status}`
+              }
+            } else if (userInfoRes.status === 'rejected') {
+              // GetUserInfo 失败（封禁错误会到这里）
+              const errMsg = userInfoRes.reason?.message || String(userInfoRes.reason)
+              if (errMsg.includes('423') || errMsg.includes('AccountSuspended')) {
+                status = 'error'
+                errorMessage = errMsg
+              }
+            }
+
+            success++
+            completed++
+
+            // 通知渲染进程更新账号
+            mainWindow?.webContents.send('background-check-result', {
+              id: account.id,
+              success: true,
+              data: {
+                usage: usageData ? { ...usageData, resourceDetail } : null,
+                subscription: subscriptionData,
+                userInfo: userInfoData,
+                status,
+                errorMessage
+              }
+            })
+          } catch (e) {
+            failed++
+            completed++
+            mainWindow?.webContents.send('background-check-result', {
+              id: account.id,
+              success: false,
+              error: e instanceof Error ? e.message : 'Unknown error'
+            })
           }
-        })
-        mainWindow?.webContents.send('background-check-progress', {
-          completed,
-          total: accounts.length,
-          success,
-          failed
+
         })
 
         console.log(`[BackgroundCheck] Completed: ${success} success, ${failed} failed`)
@@ -4926,7 +4870,6 @@ app.whenReady().then(async () => {
       })
     }
   )
-
 
   // IPC: 退出登录 - 清除本地 SSO 缓存
   ipcMain.handle('logout-account', async () => {
@@ -5966,30 +5909,6 @@ app.whenReady().then(async () => {
     }
   })
 
-  // IPC: 添加账号到反代池
-  ipcMain.handle('proxy-add-account', (_event, account: ProxyAccount) => {
-    try {
-      const server = initProxyServer()
-      server.getAccountPool().addAccount(account)
-      return { success: true, accountCount: server.getAccountPool().size }
-    } catch (error) {
-      console.error('[ProxyServer] Add account failed:', error)
-      return { success: false, error: error instanceof Error ? error.message : 'Failed to add account' }
-    }
-  })
-
-  // IPC: 从反代池移除账号
-  ipcMain.handle('proxy-remove-account', (_event, accountId: string) => {
-    try {
-      const server = initProxyServer()
-      server.getAccountPool().removeAccount(accountId)
-      return { success: true, accountCount: server.getAccountPool().size }
-    } catch (error) {
-      console.error('[ProxyServer] Remove account failed:', error)
-      return { success: false, error: error instanceof Error ? error.message : 'Failed to remove account' }
-    }
-  })
-
   // IPC: 同步账号到反代池（批量更新）
   ipcMain.handle('proxy-sync-accounts', (_event, accounts: ProxyAccount[]) => {
     try {
@@ -6009,18 +5928,6 @@ app.whenReady().then(async () => {
     } catch (error) {
       console.error('[ProxyServer] Sync accounts failed:', error)
       return { success: false, error: error instanceof Error ? error.message : 'Failed to sync accounts' }
-    }
-  })
-
-  // IPC: 获取反代池账号列表
-  ipcMain.handle('proxy-get-accounts', () => {
-    if (!proxyServer) {
-      return { accounts: [], availableCount: 0 }
-    }
-    const pool = proxyServer.getAccountPool()
-    return {
-      accounts: pool.getAllAccounts(),
-      availableCount: pool.availableCount
     }
   })
 
@@ -6485,7 +6392,6 @@ app.whenReady().then(async () => {
         return { success: false, installed: false, error: 'K-Proxy not initialized' }
       }
 
-
       const platform = process.platform
 
       if (platform === 'win32') {
@@ -6527,7 +6433,6 @@ app.whenReady().then(async () => {
       if (!caInfo) {
         return { success: false, error: 'CA certificate not available' }
       }
-
 
       const platform = process.platform
 

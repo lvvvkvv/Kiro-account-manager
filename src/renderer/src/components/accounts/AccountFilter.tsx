@@ -80,8 +80,8 @@ export function AccountFilterPanel(): React.ReactNode {
       getStats: state.getStats
     }))
   )
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
   const StatusOptions = isEn ? StatusOptionsEn : StatusOptionsZh
   const [showAllDomains, setShowAllDomains] = useState(false)
 

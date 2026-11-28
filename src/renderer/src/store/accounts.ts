@@ -512,10 +512,6 @@ interface AccountsActions {
   pickNextProxy: () => ProxyEntry | null
   /** 标记代理使用结果（供注册流程上报，用于失败计数与自动停用） */
   reportProxyResult: (id: string, success: boolean, boundEmail?: string, errorMsg?: string) => void
-
-  // ============ 账号-代理绑定（反代分桶）============
-  /** 把账号绑定到指定代理 */
-  bindAccountToProxy: (accountId: string, proxyId: string) => void
   /** 批量绑定（用于批量分配） */
   bindAccountsToProxy: (accountIds: string[], proxyId: string) => void
   /** 解除账号绑定 */
@@ -2886,17 +2882,6 @@ export const useAccountsStore = create<AccountsStore>()((set, get) => ({
     if (autoDisabled) {
       syncAllAccountsBoundToProxy(id)
     }
-  },
-
-  // ==================== 账号-代理绑定 ====================
-
-  bindAccountToProxy: (accountId, proxyId) => {
-    set((state) => ({
-      accountProxyBindings: { ...state.accountProxyBindings, [accountId]: proxyId }
-    }))
-    get().saveToStorage()
-    // 同步到主进程的账号池
-    syncAccountProxyToMain(accountId)
   },
 
   bindAccountsToProxy: (accountIds, proxyId) => {

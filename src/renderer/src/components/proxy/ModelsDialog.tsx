@@ -1,3 +1,4 @@
+import type { ProxyModel } from '../../../../shared/proxy'
 import { useState, useEffect } from 'react'
 import {
   X,
@@ -18,21 +19,6 @@ import {
 import { Button, Card, CardContent, CardHeader, CardTitle, Badge } from '../ui'
 import { cn } from '@/lib/utils'
 
-interface ModelInfo {
-  id: string
-  name: string
-  description: string
-  inputTypes?: string[]
-  maxInputTokens?: number | null
-  maxOutputTokens?: number | null
-  rateMultiplier?: number
-  rateUnit?: string
-  supportsThinking?: boolean
-  thinkingEfforts?: string[]
-  supportsPromptCaching?: boolean
-  modelProvider?: string
-}
-
 interface ModelsDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -48,7 +34,7 @@ export function ModelsDialog({
   onOpenModelMapping,
   mappingCount = 0
 }: ModelsDialogProps) {
-  const [models, setModels] = useState<ModelInfo[]>([])
+  const [models, setModels] = useState<ProxyModel[]>([])
   const [loading, setLoading] = useState(false)
   const [fromCache, setFromCache] = useState(false)
   const [error, setError] = useState<string | null>(null)

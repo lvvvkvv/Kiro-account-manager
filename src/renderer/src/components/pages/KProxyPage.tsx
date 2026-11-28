@@ -4,8 +4,8 @@ import { useTranslation } from '@/hooks/useTranslation'
 import { Shield } from 'lucide-react'
 
 export function KProxyPage() {
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">

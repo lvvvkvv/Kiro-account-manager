@@ -55,8 +55,8 @@ export function AccountManager({ onBack }: AccountManagerProps): React.ReactNode
   useEffect(() => {
     localStorage.setItem('accounts_viewMode', viewMode)
   }, [viewMode])
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
 
   // 获取要导出的账号列表
   const exportAccounts = useMemo(() => {

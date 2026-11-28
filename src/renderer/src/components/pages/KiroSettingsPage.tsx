@@ -8,7 +8,7 @@ import {
 } from '../../../../shared/kiroSettings'
 import { PageHeader } from '../layout/PageHeader'
 import { useState, useEffect, useRef } from 'react'
-import { Button, Toggle, Select } from '../ui'
+import { Button, Switch, Select } from '../ui'
 import { useTranslation } from '@/hooks/useTranslation'
 import { SteeringEditor, McpServerEditor } from '../kiro'
 import {
@@ -466,9 +466,9 @@ export function KiroSettingsPage() {
                         : 'Tab 自动补全允许 Kiro Agent 在输入时提供代码建议'}
                     </p>
                   </div>
-                  <Toggle
+                  <Switch
                     checked={settings.enableTabAutocomplete}
-                    onChange={(checked) =>
+                    onCheckedChange={(checked) =>
                       setSettings((prev) => ({ ...prev, enableTabAutocomplete: checked }))
                     }
                   />
@@ -483,9 +483,9 @@ export function KiroSettingsPage() {
                         : '显示 Agent 执行的用量摘要和耗时'}
                     </p>
                   </div>
-                  <Toggle
+                  <Switch
                     checked={settings.usageSummary}
-                    onChange={(checked) =>
+                    onCheckedChange={(checked) =>
                       setSettings((prev) => ({ ...prev, usageSummary: checked }))
                     }
                   />
@@ -502,9 +502,9 @@ export function KiroSettingsPage() {
                         : '允许 Kiro 生成带代码引用的代码。Kiro 生成的代码可能与公开可用代码相似。'}
                     </p>
                   </div>
-                  <Toggle
+                  <Switch
                     checked={settings.codeReferences}
-                    onChange={(checked) =>
+                    onCheckedChange={(checked) =>
                       setSettings((prev) => ({ ...prev, codeReferences: checked }))
                     }
                   />
@@ -521,9 +521,9 @@ export function KiroSettingsPage() {
                         : '启用仓库索引（实验性）。这是一个实验性功能，不支持多文件夹工作区。'}
                     </p>
                   </div>
-                  <Toggle
+                  <Switch
                     checked={settings.enableCodebaseIndexing}
-                    onChange={(checked) =>
+                    onCheckedChange={(checked) =>
                       setSettings((prev) => ({ ...prev, enableCodebaseIndexing: checked }))
                     }
                   />
@@ -538,9 +538,9 @@ export function KiroSettingsPage() {
                         : '在输出面板启用 Kiro 调试日志'}
                     </p>
                   </div>
-                  <Toggle
+                  <Switch
                     checked={settings.enableDebugLogs}
-                    onChange={(checked) =>
+                    onCheckedChange={(checked) =>
                       setSettings((prev) => ({ ...prev, enableDebugLogs: checked }))
                     }
                   />
@@ -562,9 +562,9 @@ export function KiroSettingsPage() {
                           : 'Agent 需要输入时显示桌面通知，如执行 Shell 命令时'}
                       </p>
                     </div>
-                    <Toggle
+                    <Switch
                       checked={settings.notificationsActionRequired}
-                      onChange={(checked) =>
+                      onCheckedChange={(checked) =>
                         setSettings((prev) => ({ ...prev, notificationsActionRequired: checked }))
                       }
                     />
@@ -578,9 +578,9 @@ export function KiroSettingsPage() {
                           : 'Agent 遇到意外失败时显示桌面通知'}
                       </p>
                     </div>
-                    <Toggle
+                    <Switch
                       checked={settings.notificationsFailure}
-                      onChange={(checked) =>
+                      onCheckedChange={(checked) =>
                         setSettings((prev) => ({ ...prev, notificationsFailure: checked }))
                       }
                     />
@@ -594,9 +594,9 @@ export function KiroSettingsPage() {
                           : 'Agent 成功完成任务时显示桌面通知'}
                       </p>
                     </div>
-                    <Toggle
+                    <Switch
                       checked={settings.notificationsSuccess}
-                      onChange={(checked) =>
+                      onCheckedChange={(checked) =>
                         setSettings((prev) => ({ ...prev, notificationsSuccess: checked }))
                       }
                     />
@@ -610,9 +610,9 @@ export function KiroSettingsPage() {
                           : '显示账单和用量事件的应用内通知（用量重置、资源不足、超额）'}
                       </p>
                     </div>
-                    <Toggle
+                    <Switch
                       checked={settings.notificationsBilling}
-                      onChange={(checked) =>
+                      onCheckedChange={(checked) =>
                         setSettings((prev) => ({ ...prev, notificationsBilling: checked }))
                       }
                     />
@@ -894,9 +894,9 @@ export function KiroSettingsPage() {
                       <code className="min-w-0 flex-1 break-all px-2 py-1 bg-muted rounded-control text-body">
                         {name}
                       </code>
-                      <Toggle
+                      <Switch
                         checked={trusted}
-                        onChange={(checked) =>
+                        onCheckedChange={(checked) =>
                           setSettings((prev) => ({
                             ...prev,
                             trustedTools: { ...prev.trustedTools, [name]: checked }

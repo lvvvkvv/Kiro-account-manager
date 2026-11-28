@@ -1,3 +1,4 @@
+import { createProxyConfig, type ProxyModel, type ProxySessionStats } from '../../shared/proxy'
 // Kiro Proxy HTTP/HTTPS 服务器
 import http from 'http'
 import https from 'https'
@@ -268,7 +269,7 @@ export class ProxyServer {
   private accountPool: AccountPool
   private config: ProxyConfig
   private stats: ProxyStats
-  private sessionStats: { totalRequests: number; successRequests: number; failedRequests: number; startTime: number }
+  private sessionStats: ProxySessionStats
   private events: ProxyServerEvents
   private refreshingTokens: Map<string, Promise<boolean>> = new Map() // 在途刷新去重（并发方共享同一结果）
   private isHttps: boolean = false
@@ -332,21 +333,7 @@ export class ProxyServer {
   }
 
   constructor(config: Partial<ProxyConfig> = {}, events: ProxyServerEvents = {}) {
-    this.config = {
-      enabled: false,
-      port: 5580,
-      host: '127.0.0.1',
-      enableMultiAccount: true,
-      selectedAccountIds: [],
-      logRequests: true,
-      maxConcurrent: 10,
-      maxRetries: 3,
-      retryDelayMs: 1000,
-      tokenRefreshBeforeExpiry: 300, // 5分钟提前刷新
-      autoStart: false, // 是否自动启动
-      clientDrivenToolExecution: true,
-      ...config
-    }
+    this.config = createProxyConfig(config)
     this.accountPool = new AccountPool()
     this.accountPool.setStrategy(this.config.accountSelectionStrategy || 'round-robin')
     this.stats = {
@@ -940,7 +927,7 @@ export class ProxyServer {
   }
 
   // 获取会话统计（当前服务运行期间的统计）
-  getSessionStats(): { totalRequests: number; successRequests: number; failedRequests: number; startTime: number } {
+  getSessionStats(): ProxySessionStats {
     return { ...this.sessionStats }
   }
 
@@ -1081,7 +1068,7 @@ export class ProxyServer {
   }
 
   // 获取可用模型列表
-  private static mapKiroModelToApi(m: KiroModel) {
+  private static mapKiroModelToApi(m: KiroModel): ProxyModel {
     return {
       id: m.modelId,
       name: m.modelName,
@@ -1099,7 +1086,7 @@ export class ProxyServer {
     }
   }
 
-  async getAvailableModels(signal?: AbortSignal): Promise<{ models: ReturnType<typeof ProxyServer.mapKiroModelToApi>[]; fromCache: boolean }> {
+  async getAvailableModels(signal?: AbortSignal): Promise<{ models: ProxyModel[]; fromCache: boolean }> {
     const now = Date.now()
     
     let kiroModels: KiroModel[]
@@ -2348,11 +2335,6 @@ export class ProxyServer {
     if (this.steeringPrompt) {
       console.log(`[ProxyServer] Loaded ${this.steeringDocs.filter(d => d.inclusion === 'always').length} steering files from ${this.config.workspacePath}`)
     }
-  }
-
-  /** 获取格式化后的 steering prompt（注入到 system message 前面） */
-  getSteeringPrompt(): string {
-    return this.steeringPrompt
   }
 
   /** 注入 steering 到 OpenAI 格式请求的 messages（prepend 到 system 消息前面或新增 system 消息） */

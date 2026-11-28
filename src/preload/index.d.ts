@@ -1,3 +1,5 @@
+import type { KProxyConfig, KProxyStats } from '../shared/kproxy'
+import type { ApiKey, ProxyConfig, ProxyModel, ProxyStatusResult } from '../shared/proxy'
 import type { AccountStorageStatus } from '../shared/accountData'
 import type { OSType, MachineIdResult, MachineIdConfig, MachineIdHistoryEntry } from '../shared/machineId'
 import type { KiroSettings, KiroSettingsResult, KiroModelsResult, KiroFileResult, McpServerEdit } from '../shared/kiroSettings'
@@ -168,7 +170,6 @@ interface KiroApi {
       provider?: string
     }
   }>, concurrency?: number, syncInfo?: boolean) => Promise<{ success: boolean; completed: number; successCount: number; failedCount: number }>
-  onBackgroundRefreshProgress: (callback: (data: { completed: number; total: number; success: number; failed: number }) => void) => () => void
   onBackgroundRefreshResult: (callback: (data: { id: string; success: boolean; data?: unknown; error?: string; expectedRefreshToken?: string }) => void) => () => void
   
   // 后台批量检查账号状态（不刷新 Token）
@@ -186,7 +187,6 @@ interface KiroApi {
     }
     idp?: string
   }>, concurrency?: number) => Promise<{ success: boolean; completed: number; successCount: number; failedCount: number }>
-  onBackgroundCheckProgress: (callback: (data: { completed: number; total: number; success: number; failed: number }) => void) => () => void
   onBackgroundCheckResult: (callback: (data: { id: string; success: boolean; data?: unknown; error?: string; expectedRefreshToken?: string }) => void) => () => void
   
   // 切换账号 - 写入凭证到本地 SSO 缓存
@@ -516,13 +516,13 @@ interface KiroApi {
   // ============ Kiro API 反代服务器 ============
 
   // 启动反代服务器
-  proxyStart: (config?: { port?: number; host?: string; apiKey?: string; enableMultiAccount?: boolean; logRequests?: boolean; clientDrivenToolExecution?: boolean; disableTools?: boolean; modelThinkingMode?: Record<string, boolean>; thinkingOutputFormat?: 'auto' | 'reasoning_content' | 'thinking' | 'think' }) => Promise<{ success: boolean; port?: number; error?: string }>
+  proxyStart: (config?: Partial<ProxyConfig>) => Promise<{ success: boolean; port?: number; error?: string }>
 
   // 停止反代服务器
   proxyStop: () => Promise<{ success: boolean; error?: string }>
 
   // 获取反代服务器状态
-  proxyGetStatus: () => Promise<{ running: boolean; config: unknown; stats: unknown; pool?: { total: number; available: number }; sessionStats?: { totalRequests: number; successRequests: number; failedRequests: number; startTime: number } }>
+  proxyGetStatus: () => Promise<ProxyStatusResult>
 
   // 重置累计 credits
   proxyResetCredits: () => Promise<{ success: boolean }>
@@ -545,7 +545,7 @@ interface KiroApi {
   proxyGetLogsCount: () => Promise<number>
 
   // 更新反代服务器配置
-  proxyUpdateConfig: (config: Record<string, unknown>) => Promise<{ success: boolean; config?: unknown; error?: string }>
+  proxyUpdateConfig: (config: Partial<ProxyConfig>) => Promise<{ success: boolean; config?: ProxyConfig; error?: string }>
 
   // ============ v1.8 反代安全 / 可观测 IPC ============
   proxySelfSignedCertInfo: () => Promise<{ success: boolean; cert?: string; key?: string; fingerprint?: string; notBefore?: number; notAfter?: number; subject?: string; altNames?: string[]; error?: string }>
@@ -555,17 +555,8 @@ interface KiroApi {
   proxyAuditLog: () => Promise<{ entries: Array<{ ts: number; type: string; data: Record<string, unknown> }> }>
   onProxyWebhookTrigger: (callback: (event: string, payload: Record<string, unknown>) => void) => (() => void)
 
-  // 添加账号到反代池
-  proxyAddAccount: (account: { id: string; email?: string; accessToken: string; refreshToken?: string; profileArn?: string; expiresAt?: number; clientId?: string; clientSecret?: string; region?: string; authMethod?: string; provider?: string; machineId?: string }) => Promise<{ success: boolean; accountCount?: number; error?: string }>
-
-  // 从反代池移除账号
-  proxyRemoveAccount: (accountId: string) => Promise<{ success: boolean; accountCount?: number; error?: string }>
-
   // 同步账号到反代池（批量更新）
   proxySyncAccounts: (accounts: Array<{ id: string; email?: string; accessToken: string; refreshToken?: string; profileArn?: string; expiresAt?: number; clientId?: string; clientSecret?: string; region?: string; authMethod?: string; provider?: string; machineId?: string }>) => Promise<{ success: boolean; accountCount?: number; error?: string }>
-
-  // 获取反代池账号列表
-  proxyGetAccounts: () => Promise<{ accounts: unknown[]; availableCount: number }>
 
   // 重置反代池状态
   proxyResetPool: () => Promise<{ success: boolean; error?: string }>
@@ -577,12 +568,12 @@ interface KiroApi {
   proxyRefreshModels: () => Promise<{ success: boolean; error?: string }>
 
   // 获取可用模型列表
-  proxyGetModels: () => Promise<{ success: boolean; error?: string; models: Array<{ id: string; name: string; description: string; inputTypes?: string[]; maxInputTokens?: number | null; maxOutputTokens?: number | null; rateMultiplier?: number; rateUnit?: string }>; fromCache?: boolean }>
+  proxyGetModels: () => Promise<{ success: boolean; error?: string; models: ProxyModel[]; fromCache?: boolean }>
 
   proxyConfigureClients: (input: { clients: Array<'claudeCode' | 'opencode' | 'codex' | 'gemini' | 'hermes' | 'openclaw'>; modelId: string; modelName?: string; models?: Array<{ id: string; name?: string; inputTypes?: string[]; maxInputTokens?: number | null; maxOutputTokens?: number | null }> }) => Promise<{ success: boolean; error?: string; proxyOrigin: string; openaiBaseUrl: string; results: Array<{ client: 'claudeCode' | 'opencode' | 'codex' | 'gemini' | 'hermes' | 'openclaw'; success: boolean; paths: string[]; backupPaths: string[]; error?: string }> }>
 
   // 获取账户可用模型列表
-  accountGetModels: (accessToken: string, region?: string, profileArn?: string, machineId?: string, provider?: string, authMethod?: string, accountId?: string) => Promise<{ success: boolean; error?: string; models: Array<{ id: string; name: string; description: string; inputTypes?: string[]; maxInputTokens?: number | null; maxOutputTokens?: number | null; rateMultiplier?: number; rateUnit?: string }> }>
+  accountGetModels: (accessToken: string, region?: string, profileArn?: string, machineId?: string, provider?: string, authMethod?: string, accountId?: string) => Promise<{ success: boolean; error?: string; models: ProxyModel[] }>
 
   subscriptionCancel: (id: string) => Promise<void>
   webhookSend: (input: WebhookDeliveryInput) => Promise<WebhookDeliveryResult>
@@ -650,7 +641,7 @@ interface KiroApi {
   kproxyStop: () => Promise<{ success: boolean; error?: string }>
 
   // 获取 K-Proxy 状态
-  kproxyGetStatus: () => Promise<{ running: boolean; config: unknown; stats: unknown; caInfo: unknown }>
+  kproxyGetStatus: () => Promise<{ running: boolean; config: KProxyConfig | null; stats: KProxyStats | null; caInfo: unknown }>
 
   // 更新 K-Proxy 配置
   kproxyUpdateConfig: (config: { port?: number; host?: string; mitmDomains?: string[]; deviceId?: string; autoStart?: boolean; logRequests?: boolean }) => Promise<{ success: boolean; config?: unknown; error?: string }>
@@ -682,13 +673,13 @@ interface KiroApi {
   // ============ API Key 管理 ============
   
   // 获取所有 API Keys
-  proxyGetApiKeys: () => Promise<{ success: boolean; apiKeys: Array<{ id: string; name: string; key: string; enabled: boolean; createdAt: number; lastUsedAt?: number; usage: { totalRequests: number; totalCredits: number; totalInputTokens: number; totalOutputTokens: number; daily: Record<string, { requests: number; credits: number; inputTokens: number; outputTokens: number }> } }>; error?: string }>
+  proxyGetApiKeys: () => Promise<{ success: boolean; apiKeys: ApiKey[]; error?: string }>
 
   // 添加 API Key
-  proxyAddApiKey: (apiKey: { name: string; key?: string; format?: 'sk' | 'simple' | 'token'; creditsLimit?: number }) => Promise<{ success: boolean; apiKey?: { id: string; name: string; key: string; format?: 'sk' | 'simple' | 'token'; enabled: boolean; createdAt: number; creditsLimit?: number; usage: { totalRequests: number; totalCredits: number; totalInputTokens: number; totalOutputTokens: number; daily: Record<string, { requests: number; credits: number; inputTokens: number; outputTokens: number }> } }; error?: string }>
+  proxyAddApiKey: (apiKey: { name: string; key?: string; format?: 'sk' | 'simple' | 'token'; creditsLimit?: number }) => Promise<{ success: boolean; apiKey?: ApiKey; error?: string }>
 
   // 更新 API Key
-  proxyUpdateApiKey: (id: string, updates: { name?: string; key?: string; enabled?: boolean; creditsLimit?: number | null }) => Promise<{ success: boolean; apiKey?: { id: string; name: string; key: string; format?: 'sk' | 'simple' | 'token'; enabled: boolean; createdAt: number; creditsLimit?: number; usage: { totalRequests: number; totalCredits: number; totalInputTokens: number; totalOutputTokens: number; daily: Record<string, { requests: number; credits: number; inputTokens: number; outputTokens: number }> } }; error?: string }>
+  proxyUpdateApiKey: (id: string, updates: { name?: string; key?: string; enabled?: boolean; creditsLimit?: number | null }) => Promise<{ success: boolean; apiKey?: ApiKey; error?: string }>
 
   // 删除 API Key
   proxyDeleteApiKey: (id: string) => Promise<{ success: boolean; error?: string }>

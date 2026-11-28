@@ -49,7 +49,8 @@ const { PendingAccountCredentials } = await load('src/main/accountCredentials.ts
 const { AccountWork } = await load('src/main/accountWork.ts')
 const helpers = {
   ...(await load('src/shared/asyncPool.ts')),
-  ...(await load('src/shared/tokenRefresh.ts'))
+  ...(await load('src/shared/tokenRefresh.ts')),
+  ...(await load('src/shared/accountStatus.ts'))
 }
 const ast = ts.createSourceFile(
   'index.ts',
@@ -182,8 +183,7 @@ function mainFixture() {
     'stageAccountData',
     'persistAccountData',
     'flushAccountData',
-    'commitAccountCredentials',
-    'isBannedAccountErrorMain'
+    'commitAccountCredentials'
   ])
     env[name] = entry(name, env)
   env.backgroundBatchRefreshImpl = entry('backgroundBatchRefresh', env)

@@ -484,6 +484,12 @@ test('credential-free export strips secrets without mutating a full export', () 
   for (const message of [undefined, 'fetch failed', 'UnauthorizedException', 'HTTP 1423']) {
     assert.equal(isBannedAccountError(message), false)
   }
+  // Sharing the predicate must retain the scheduler's narrower existing scope.
+  assert.equal(isBannedAccountError('User ID is fixture-user suspended'), true)
+  assert.equal(isBannedAccountError('User ID is fixture-user suspended', false), false)
+  for (const message of ['AccountSuspendedException', 'TEMPORARILY_SUSPENDED', 'HTTP 423', '已封禁']) {
+    assert.equal(isBannedAccountError(message, false), true)
+  }
 })
 
 test('validated additions deduplicate a batch and commit one account Map', () => {

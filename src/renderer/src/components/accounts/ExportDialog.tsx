@@ -27,8 +27,8 @@ export function ExportDialog({
   const [includeCredentials, setIncludeCredentials] = useState(true)
   const [copied, setCopied] = useState(false)
   const exportAccounts = useAccountsStore((state) => state.exportAccounts)
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
 
   if (!open) return null
 

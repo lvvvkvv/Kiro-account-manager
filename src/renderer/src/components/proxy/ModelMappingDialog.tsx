@@ -1,3 +1,4 @@
+import type { ModelMappingRule } from '../../../../shared/proxy'
 import { useState, useEffect } from 'react'
 import {
   X,
@@ -24,18 +25,6 @@ import {
   Switch
 } from '../ui'
 import { cn } from '@/lib/utils'
-
-interface ModelMappingRule {
-  id: string
-  name: string
-  enabled: boolean
-  type: 'replace' | 'alias' | 'loadbalance'
-  sourceModel: string
-  targetModels: string[]
-  weights?: number[]
-  priority: number
-  apiKeyIds?: string[]
-}
 
 interface ApiKey {
   id: string

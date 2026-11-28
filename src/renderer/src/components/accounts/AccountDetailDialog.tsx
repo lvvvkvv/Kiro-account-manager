@@ -1,3 +1,4 @@
+import type { ProxyModel } from '../../../../shared/proxy'
 import { useShallow } from 'zustand/react/shallow'
 import { TokenRefreshSchedule } from './TokenRefreshSchedule'
 import { createPortal } from 'react-dom'
@@ -22,17 +23,6 @@ import type { Account } from '@/types/account'
 import { cn } from '@/lib/utils'
 import { useAccountsStore } from '@/store/accounts'
 import { useTranslation } from '@/hooks/useTranslation'
-
-interface ModelInfo {
-  id: string
-  name: string
-  description: string
-  inputTypes?: string[]
-  maxInputTokens?: number | null
-  maxOutputTokens?: number | null
-  rateMultiplier?: number
-  rateUnit?: string
-}
 
 interface AccountDetailDialogProps {
   open: boolean
@@ -105,7 +95,7 @@ export function AccountDetailDialog({
   onRefresh,
   isRefreshing
 }: AccountDetailDialogProps): React.ReactNode {
-  const [models, setModels] = useState<ModelInfo[]>([])
+  const [models, setModels] = useState<ProxyModel[]>([])
   const [modelsLoading, setModelsLoading] = useState(false)
   const [modelsError, setModelsError] = useState<string | null>(null)
   const { maskEmail, maskNickname, privacyMode, usagePrecision } = useAccountsStore(
@@ -116,8 +106,8 @@ export function AccountDetailDialog({
       usagePrecision: state.usagePrecision
     }))
   )
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
 
   // 获取账户可用模型
   useEffect(() => {

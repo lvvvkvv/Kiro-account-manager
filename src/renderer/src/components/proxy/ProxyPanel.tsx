@@ -1,3 +1,9 @@
+import {
+  createProxyConfig,
+  type ProxyConfig,
+  type ProxyUsageStats,
+  type ProxySessionStats
+} from '../../../../shared/proxy'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import {
   Play,
@@ -54,89 +60,6 @@ function compactNumber(n: number): string {
   return n.toLocaleString()
 }
 
-interface ProxyStats {
-  totalRequests: number
-  successRequests: number
-  failedRequests: number
-  totalTokens: number
-  totalCredits: number
-  inputTokens: number
-  outputTokens: number
-  cacheReadTokens?: number
-  cacheWriteTokens?: number
-  reasoningTokens?: number
-  startTime: number
-}
-
-interface SessionStats {
-  totalRequests: number
-  successRequests: number
-  failedRequests: number
-  startTime: number
-}
-
-interface ModelMappingRule {
-  id: string
-  name: string
-  enabled: boolean
-  type: 'replace' | 'alias' | 'loadbalance'
-  sourceModel: string
-  targetModels: string[]
-  weights?: number[]
-  priority: number
-  apiKeyIds?: string[]
-}
-
-interface ApiKeyInfo {
-  id: string
-  name: string
-  key: string
-  enabled: boolean
-}
-
-export interface ProxyConfig {
-  enabled: boolean
-  port: number
-  host: string
-  apiKey?: string
-  apiKeys?: ApiKeyInfo[]
-  enableMultiAccount: boolean
-  selectedAccountId?: string
-  logRequests: boolean
-  logStreamEvents?: boolean
-  maxRetries?: number
-  preferredEndpoint?: 'codewhisperer' | 'amazonq' | 'amazonq-cli'
-  autoStart?: boolean
-  clientDrivenToolExecution?: boolean
-  disableTools?: boolean
-  payloadSizeLimitKB?: number
-  enableTokenBufferReserve?: boolean
-  tokenBufferReserve?: number
-  autoSwitchOnQuotaExhausted?: boolean
-  accountSelectionStrategy?: 'round-robin' | 'sticky'
-  // 多账号轮询范围（与 main/proxy/types.ts 保持一致）
-  multiAccountSelectionMode?: 'all' | 'groups'
-  multiAccountGroupIds?: string[]
-  modelMappings?: ModelMappingRule[]
-  // Agent 模式 + Steering
-  agentMode?: 'vibe' | 'spec'
-  workspacePath?: string
-  tls?: { enabled?: boolean; cert?: string; key?: string; certPath?: string; keyPath?: string }
-  // v1.8 安全 / 限流 / 可观测
-  maxRequestBodyBytes?: number
-  allowedIPs?: string[]
-  deniedIPs?: string[]
-  allowExternalWithoutApiKey?: boolean
-  rateLimitPerKeyPerMinute?: number
-  sessionAffinityEnabled?: boolean
-  keepAliveTimeoutMs?: number
-  headersTimeoutMs?: number
-  recentRequestsLimit?: number
-  enableMetrics?: boolean
-  fallbackPort?: number
-  enableAuditLog?: boolean
-}
-
 // 反代请求日志：模块级持久化 + 单次订阅，避免切到其它页面 unmount 后日志清空、中间请求事件丢失
 type RecentLogEntry = {
   time: string
@@ -190,19 +113,13 @@ function ensureProxyResponseListenerRegistered(): void {
 }
 
 export function ProxyPanel() {
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
   const [isRunning, setIsRunning] = useState(false)
-  const [config, setConfig] = useState<ProxyConfig>({
-    enabled: false,
-    port: 5580,
-    host: '127.0.0.1',
-    enableMultiAccount: true,
-    logRequests: true,
-    clientDrivenToolExecution: true
-  })
-  const [stats, setStats] = useState<ProxyStats | null>(null)
-  const [sessionStats, setSessionStats] = useState<SessionStats | null>(null)
+  const [config, setConfig] = useState<ProxyConfig>(() => createProxyConfig())
+  const selectedAccountId = config.selectedAccountIds?.[0]
+  const [stats, setStats] = useState<ProxyUsageStats | null>(null)
+  const [sessionStats, setSessionStats] = useState<ProxySessionStats | null>(null)
   const [accountCount, setAccountCount] = useState(0)
   const [availableCount, setAvailableCount] = useState(0)
   const [copied, setCopied] = useState(false)
@@ -275,22 +192,13 @@ export function ProxyPanel() {
       const result = await window.api.proxyGetStatus()
       setIsRunning(result.running)
       if (result.config) {
-        const cfg = result.config as ProxyConfig & { selectedAccountIds?: string[] }
-        // 将 selectedAccountIds 数组转换为单个 selectedAccountId
-        if (cfg.selectedAccountIds && cfg.selectedAccountIds.length > 0) {
-          cfg.selectedAccountId = cfg.selectedAccountIds[0]
-        }
-        const clientDrivenToolExecution = cfg.clientDrivenToolExecution !== false
-        setConfig({
-          ...cfg,
-          clientDrivenToolExecution
-        })
+        setConfig(result.config)
       }
       if (result.stats) {
-        setStats(result.stats as ProxyStats)
+        setStats(result.stats)
       }
       if (result.sessionStats) {
-        setSessionStats(result.sessionStats as SessionStats)
+        setSessionStats(result.sessionStats)
       }
 
       setAccountCount(result.pool?.total || 0)
@@ -390,7 +298,6 @@ export function ProxyPanel() {
         apiKey: config.apiKey,
         enableMultiAccount: config.enableMultiAccount,
         logRequests: config.logRequests,
-        clientDrivenToolExecution: config.clientDrivenToolExecution !== false,
         disableTools: config.disableTools
       })
 
@@ -1116,9 +1023,9 @@ export function ProxyPanel() {
                     disabled={isRunning}
                   >
                     <UserCheck className="h-4 w-4" />
-                    {config.selectedAccountId
+                    {selectedAccountId
                       ? (() => {
-                          const acc = accounts.get(config.selectedAccountId)
+                          const acc = accounts.get(selectedAccountId)
                           return acc
                             ? acc.email || acc.id.substring(0, 12) + '...'
                             : isEn
@@ -1462,10 +1369,10 @@ export function ProxyPanel() {
                     await window.api.proxyResetRequestStats()
                     const result = await window.api.proxyGetStatus()
                     if (result.stats) {
-                      setStats(result.stats as ProxyStats)
+                      setStats(result.stats)
                     }
                     if (result.sessionStats) {
-                      setSessionStats(result.sessionStats as SessionStats)
+                      setSessionStats(result.sessionStats)
                     }
                   }}
                   title={isEn ? 'Reset Statistics' : '重置统计'}
@@ -1964,9 +1871,9 @@ export function ProxyPanel() {
         open={showAccountSelectDialog}
         onOpenChange={setShowAccountSelectDialog}
         accounts={accounts}
-        selectedAccountId={config.selectedAccountId}
+        selectedAccountId={selectedAccountId}
         onSelect={(accountId) => {
-          setConfig((prev) => ({ ...prev, selectedAccountId: accountId }))
+          setConfig((prev) => ({ ...prev, selectedAccountIds: accountId ? [accountId] : [] }))
           window.api.proxyUpdateConfig({ selectedAccountIds: accountId ? [accountId] : [] })
         }}
         isEn={isEn}

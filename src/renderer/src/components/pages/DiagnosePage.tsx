@@ -158,8 +158,8 @@ type DiagnoseResult = {
 }
 
 export function DiagnosePage(): React.ReactNode {
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
   const pick = useCallback((x: BiText): string => (isEn ? x.en : x.zh), [isEn])
   const { proxyPool, proxyPoolConfig, accounts, selectedIds, getAccountProxyUrl, removeAccounts } =
     useAccountsStore(
@@ -187,16 +187,16 @@ export function DiagnosePage(): React.ReactNode {
   const [livenessMode, setLivenessMode] = useState<'single' | 'selected'>(() =>
     useAccountsStore.getState().selectedIds.size > 0 ? 'selected' : 'single'
   )
-  const [livenessAccountId, setLivenessAccountId] = useState<string>('')
+  const [livenessAccountId, setLivenessAccountId] = useState('')
   // 模型选择持久化：从 localStorage 恢复上次选择
-  const [livenessModel, setLivenessModel] = useState<string>(() => {
+  const [livenessModel, setLivenessModel] = useState(() => {
     try {
       return localStorage.getItem('kiro-liveness-model') || LIVENESS_MODELS[0]
     } catch {
       return LIVENESS_MODELS[0]
     }
   })
-  const [livenessMessage, setLivenessMessage] = useState<string>('Hi, reply with "pong" only.')
+  const [livenessMessage, setLivenessMessage] = useState('Hi, reply with "pong" only.')
   const [livenessRunning, setLivenessRunning] = useState(false)
   const [livenessResult, setLivenessResult] = useState<LivenessResult | null>(null)
   // 批量测活结果：accountId -> 结果（undefined 表示进行中）
@@ -464,7 +464,7 @@ export function DiagnosePage(): React.ReactNode {
 
   // 自定义探测 URL（替代旧的 MoEmail 字段，可填任意 HTTP/HTTPS 端点做连通性测试）
   // 兼容老配置：先读新 key，找不到则尝试读旧的 MoEmail key 完成迁移
-  const [customProbeUrl, setCustomProbeUrl] = useState<string>(() => {
+  const [customProbeUrl, setCustomProbeUrl] = useState(() => {
     try {
       const v = localStorage.getItem('kiro-diagnose-probe-url')
       if (v !== null) return v
@@ -483,8 +483,8 @@ export function DiagnosePage(): React.ReactNode {
       return ''
     }
   })
-  const [useProxy, setUseProxy] = useState<boolean>(false)
-  const [selectedProxyId, setSelectedProxyId] = useState<string>('')
+  const [useProxy, setUseProxy] = useState(false)
+  const [selectedProxyId, setSelectedProxyId] = useState('')
   const [isRunning, setIsRunning] = useState(false)
   const [results, setResults] = useState<Record<string, DiagnoseResult>>({})
   const [progress, setProgress] = useState<{ done: number; total: number }>({ done: 0, total: 0 })

@@ -226,8 +226,8 @@ export function AccountToolbar({
     }
   }
 
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
   const stats = getStats()
   const filteredCount = getFilteredAccounts().length
   const selectedCount = selectedIds.size

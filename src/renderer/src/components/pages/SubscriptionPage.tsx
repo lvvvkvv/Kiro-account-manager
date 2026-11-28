@@ -52,7 +52,6 @@ import { PageHeader } from '../layout/PageHeader'
 import { useTranslation } from '@/hooks/useTranslation'
 
 type SubTab = 'overage' | 'links' | 'manage'
-export { appendSubscriptionLink, updateSubscriptionLink } from '@/subscription/runtime'
 
 export function SubscriptionPage() {
   const { accounts, selectedIds, removeAccounts } = useAccountsStore()

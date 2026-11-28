@@ -1,3 +1,5 @@
+import type { KProxyConfig, KProxyStats } from '../shared/kproxy'
+import type { ApiKey, ProxyConfig, ProxyModel, ProxyStatusResult } from '../shared/proxy'
 import type { AccountStorageStatus } from '../shared/accountData'
 import type { OSType, MachineIdResult } from '../shared/machineId'
 import type { KiroSettings, KiroSettingsResult, KiroModelsResult, KiroFileResult, McpServerEdit } from '../shared/kiroSettings'
@@ -84,17 +86,6 @@ const api = {
     return ipcRenderer.invoke('background-batch-refresh', accounts, concurrency, syncInfo)
   },
 
-  // 监听后台刷新进度
-  onBackgroundRefreshProgress: (callback: (data: { completed: number; total: number; success: number; failed: number }) => void): (() => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, data: { completed: number; total: number; success: number; failed: number }): void => {
-      callback(data)
-    }
-    ipcRenderer.on('background-refresh-progress', handler)
-    return () => {
-      ipcRenderer.removeListener('background-refresh-progress', handler)
-    }
-  },
-
   // 监听后台刷新结果（单个账号）
   onBackgroundRefreshResult: (callback: (data: { id: string; success: boolean; data?: unknown; error?: string; expectedRefreshToken?: string }) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, data: { id: string; success: boolean; data?: unknown; error?: string; expectedRefreshToken?: string }): void => {
@@ -122,17 +113,6 @@ const api = {
     idp?: string
   }>, concurrency?: number): Promise<{ success: boolean; completed: number; successCount: number; failedCount: number }> => {
     return ipcRenderer.invoke('background-batch-check', accounts, concurrency)
-  },
-
-  // 监听后台检查进度
-  onBackgroundCheckProgress: (callback: (data: { completed: number; total: number; success: number; failed: number }) => void): (() => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, data: { completed: number; total: number; success: number; failed: number }): void => {
-      callback(data)
-    }
-    ipcRenderer.on('background-check-progress', handler)
-    return () => {
-      ipcRenderer.removeListener('background-check-progress', handler)
-    }
   },
 
   // 监听后台检查结果（单个账号）
@@ -360,21 +340,6 @@ const api = {
     return ipcRenderer.invoke('poll-iam-sso-auth', region || 'us-east-1')
   },
 
-  // 完成 IAM SSO 登录 (用授权码换取 token)
-  completeIamSsoLogin: (code: string): Promise<{
-    success: boolean
-    completed?: boolean
-    accessToken?: string
-    refreshToken?: string
-    clientId?: string
-    clientSecret?: string
-    region?: string
-    expiresIn?: number
-    error?: string
-  }> => {
-    return ipcRenderer.invoke('complete-iam-sso-login', code)
-  },
-
   // 取消 IAM SSO 登录
   cancelIamSsoLogin: (): Promise<{ success: boolean }> => {
     return ipcRenderer.invoke('cancel-iam-sso-login')
@@ -500,7 +465,7 @@ const api = {
   // ============ Kiro API 反代服务器 ============
 
   // 启动反代服务器
-  proxyStart: (config?: { port?: number; host?: string; apiKey?: string; enableMultiAccount?: boolean; logRequests?: boolean; clientDrivenToolExecution?: boolean; disableTools?: boolean; modelThinkingMode?: Record<string, boolean>; thinkingOutputFormat?: 'auto' | 'reasoning_content' | 'thinking' | 'think' }): Promise<{ success: boolean; port?: number; error?: string }> => {
+  proxyStart: (config?: Partial<ProxyConfig>): Promise<{ success: boolean; port?: number; error?: string }> => {
     return ipcRenderer.invoke('proxy-start', config)
   },
 
@@ -510,7 +475,7 @@ const api = {
   },
 
   // 获取反代服务器状态
-  proxyGetStatus: (): Promise<{ running: boolean; config: unknown; stats: unknown; pool?: { total: number; available: number } }> => {
+  proxyGetStatus: (): Promise<ProxyStatusResult> => {
     return ipcRenderer.invoke('proxy-get-status')
   },
 
@@ -549,7 +514,7 @@ const api = {
   },
 
   // 更新反代服务器配置
-  proxyUpdateConfig: (config: Record<string, unknown>): Promise<{ success: boolean; config?: unknown; error?: string }> => {
+  proxyUpdateConfig: (config: Partial<ProxyConfig>): Promise<{ success: boolean; config?: ProxyConfig; error?: string }> => {
     return ipcRenderer.invoke('proxy-update-config', config)
   },
 
@@ -589,24 +554,9 @@ const api = {
     return () => ipcRenderer.off('proxy-webhook-trigger', handler)
   },
 
-  // 添加账号到反代池
-  proxyAddAccount: (account: { id: string; email?: string; accessToken: string; refreshToken?: string; profileArn?: string; expiresAt?: number; clientId?: string; clientSecret?: string; region?: string; authMethod?: string; provider?: string; machineId?: string }): Promise<{ success: boolean; accountCount?: number; error?: string }> => {
-    return ipcRenderer.invoke('proxy-add-account', account)
-  },
-
-  // 从反代池移除账号
-  proxyRemoveAccount: (accountId: string): Promise<{ success: boolean; accountCount?: number; error?: string }> => {
-    return ipcRenderer.invoke('proxy-remove-account', accountId)
-  },
-
   // 同步账号到反代池（批量更新）
   proxySyncAccounts: (accounts: Array<{ id: string; email?: string; accessToken: string; refreshToken?: string; profileArn?: string; expiresAt?: number; clientId?: string; clientSecret?: string; region?: string; authMethod?: string; provider?: string; machineId?: string }>): Promise<{ success: boolean; accountCount?: number; error?: string }> => {
     return ipcRenderer.invoke('proxy-sync-accounts', accounts)
-  },
-
-  // 获取反代池账号列表
-  proxyGetAccounts: (): Promise<{ accounts: unknown[]; availableCount: number }> => {
-    return ipcRenderer.invoke('proxy-get-accounts')
   },
 
   // 重置反代池状态
@@ -625,7 +575,7 @@ const api = {
   },
 
   // 获取可用模型列表
-  proxyGetModels: (): Promise<{ success: boolean; error?: string; models: Array<{ id: string; name: string; description: string; inputTypes?: string[]; maxInputTokens?: number | null; maxOutputTokens?: number | null; rateMultiplier?: number; rateUnit?: string }>; fromCache?: boolean }> => {
+  proxyGetModels: (): Promise<{ success: boolean; error?: string; models: ProxyModel[]; fromCache?: boolean }> => {
     return ipcRenderer.invoke('proxy-get-models')
   },
 
@@ -634,7 +584,7 @@ const api = {
   },
 
   // 获取账户可用模型列表
-  accountGetModels: (accessToken: string, region?: string, profileArn?: string, machineId?: string, provider?: string, authMethod?: string, accountId?: string): Promise<{ success: boolean; error?: string; models: Array<{ id: string; name: string; description: string; inputTypes?: string[]; maxInputTokens?: number | null; maxOutputTokens?: number | null; rateMultiplier?: number; rateUnit?: string }> }> => {
+  accountGetModels: (accessToken: string, region?: string, profileArn?: string, machineId?: string, provider?: string, authMethod?: string, accountId?: string): Promise<{ success: boolean; error?: string; models: ProxyModel[] }> => {
     return ipcRenderer.invoke('account-get-models', accessToken, region, profileArn, machineId, provider, authMethod, accountId)
   },
 
@@ -778,7 +728,7 @@ const api = {
   },
 
   // 获取 K-Proxy 状态
-  kproxyGetStatus: (): Promise<{ running: boolean; config: unknown; stats: unknown; caInfo: unknown }> => {
+  kproxyGetStatus: (): Promise<{ running: boolean; config: KProxyConfig | null; stats: KProxyStats | null; caInfo: unknown }> => {
     return ipcRenderer.invoke('kproxy-get-status')
   },
 
@@ -830,17 +780,17 @@ const api = {
   // ============ API Key 管理 ============
   
   // 获取所有 API Keys
-  proxyGetApiKeys: (): Promise<{ success: boolean; apiKeys: Array<{ id: string; name: string; key: string; enabled: boolean; createdAt: number; lastUsedAt?: number; usage: { totalRequests: number; totalCredits: number; totalInputTokens: number; totalOutputTokens: number; daily: Record<string, { requests: number; credits: number; inputTokens: number; outputTokens: number }> } }>; error?: string }> => {
+  proxyGetApiKeys: (): Promise<{ success: boolean; apiKeys: ApiKey[]; error?: string }> => {
     return ipcRenderer.invoke('proxy-get-api-keys')
   },
 
   // 添加 API Key
-  proxyAddApiKey: (apiKey: { name: string; key?: string; format?: 'sk' | 'simple' | 'token'; creditsLimit?: number }): Promise<{ success: boolean; apiKey?: { id: string; name: string; key: string; format?: 'sk' | 'simple' | 'token'; enabled: boolean; createdAt: number; creditsLimit?: number; usage: { totalRequests: number; totalCredits: number; totalInputTokens: number; totalOutputTokens: number; daily: Record<string, { requests: number; credits: number; inputTokens: number; outputTokens: number }> } }; error?: string }> => {
+  proxyAddApiKey: (apiKey: { name: string; key?: string; format?: 'sk' | 'simple' | 'token'; creditsLimit?: number }): Promise<{ success: boolean; apiKey?: ApiKey; error?: string }> => {
     return ipcRenderer.invoke('proxy-add-api-key', apiKey)
   },
 
   // 更新 API Key
-  proxyUpdateApiKey: (id: string, updates: { name?: string; key?: string; enabled?: boolean; creditsLimit?: number | null }): Promise<{ success: boolean; apiKey?: { id: string; name: string; key: string; format?: 'sk' | 'simple' | 'token'; enabled: boolean; createdAt: number; creditsLimit?: number; usage: { totalRequests: number; totalCredits: number; totalInputTokens: number; totalOutputTokens: number; daily: Record<string, { requests: number; credits: number; inputTokens: number; outputTokens: number }> } }; error?: string }> => {
+  proxyUpdateApiKey: (id: string, updates: { name?: string; key?: string; enabled?: boolean; creditsLimit?: number | null }): Promise<{ success: boolean; apiKey?: ApiKey; error?: string }> => {
     return ipcRenderer.invoke('proxy-update-api-key', id, updates)
   },
 

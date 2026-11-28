@@ -81,6 +81,7 @@ function loadServer(apiOverrides = {}, globals = {}, dependencies = {}) {
   return load(
     'src/main/proxy/proxyServer.ts',
     {
+      '../../shared/proxy': load('src/shared/proxy.ts'),
       './accountPool': pool,
       './kiroApi': { ...api, ...apiOverrides },
       './logger': { proxyLogger: quiet },
@@ -99,6 +100,37 @@ function loadServer(apiOverrides = {}, globals = {}, dependencies = {}) {
   ).ProxyServer
 }
 const ProxyServer = loadServer()
+
+test('proxy defaults retain legacy passthrough settings and isolate account selections', () => {
+  const first = new ProxyServer(), second = new ProxyServer()
+  assert.equal(first.getConfig().port, 5580)
+  assert.equal(first.getConfig().maxConcurrent, 10)
+  assert.equal(first.getConfig().retryDelayMs, 1000)
+  assert.equal(first.getConfig().tokenRefreshBeforeExpiry, 300)
+  first.getConfig().selectedAccountIds.push('fixture-account')
+  assert.deepEqual(second.getConfig().selectedAccountIds, [])
+
+  const configured = new ProxyServer({
+    port: 6000,
+    selectedAccountIds: ['selected'],
+    clientDrivenToolExecution: false,
+    apiKeyGroupBindings: { legacy: ['group'] }
+  })
+  assert.equal(configured.getConfig().port, 6000)
+  assert.deepEqual(configured.getConfig().selectedAccountIds, ['selected'])
+  assert.equal(configured.getConfig().clientDrivenToolExecution, false)
+  assert.deepEqual(configured.getConfig().apiKeyGroupBindings, { legacy: ['group'] })
+})
+
+test('error classification retains the same account failover policy for all HTTP status codes', () => {
+  for (let status = 100; status <= 599; status++) {
+    assert.equal(
+      pool.classifyError(status),
+      [402, 403, 429].includes(status) ? pool.ErrorType.RECOVERABLE : pool.ErrorType.FATAL
+    )
+  }
+})
+
 function account(id, extra = {}) {
   return { id, accessToken: 'access-' + id, profileArn: 'arn:fixture', ...extra }
 }

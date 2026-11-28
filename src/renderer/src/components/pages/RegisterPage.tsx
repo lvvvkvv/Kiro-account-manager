@@ -101,10 +101,12 @@ import { setRegistrationOptions } from '@/hooks/useRegistrationSchedule'
 
 const BatchItemRow = memo(function BatchItemRow({
   item,
-  t
+  t,
+  isEn
 }: {
   item: BatchItem
   t: (k: string) => string
+  isEn: boolean
 }): React.ReactNode {
   const isActive = item.status === 'running' || item.status === 'retrying'
   const [batchClock, setClock] = useState(Date.now)
@@ -174,7 +176,7 @@ const BatchItemRow = memo(function BatchItemRow({
             )}
           >
             {item.status === 'cancelled'
-              ? t('common.unknown') === 'Unknown'
+              ? isEn
                 ? 'Cancelled'
                 : '已取消'
               : item.status === 'pending'
@@ -246,8 +248,8 @@ const BatchItemRow = memo(function BatchItemRow({
  */
 
 export function RegisterPage(): React.JSX.Element {
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { t, actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
   const [saved] = useState(loadConfig)
   const {
     phase,
@@ -346,21 +348,21 @@ export function RegisterPage(): React.JSX.Element {
   const [templates, setTemplates] = useState<RegisterTemplate[]>(loadTemplates)
   const [showTemplatesMenu, setShowTemplatesMenu] = useState(false)
 
-  const [dailyQuotaLimit, setDailyQuotaLimit] = useState<number>(() => {
+  const [dailyQuotaLimit, setDailyQuotaLimit] = useState(() => {
     try {
       return parseInt(localStorage.getItem('kiro-register-dailyquota-limit') || '0', 10) || 0
     } catch {
       return 0
     }
   })
-  const [scheduleEnabled, setScheduleEnabled] = useState<boolean>(() => {
+  const [scheduleEnabled, setScheduleEnabled] = useState(() => {
     try {
       return localStorage.getItem('kiro-register-schedule-enabled') === '1'
     } catch {
       return false
     }
   })
-  const [scheduleTime, setScheduleTime] = useState<string>(() => {
+  const [scheduleTime, setScheduleTime] = useState(() => {
     try {
       return localStorage.getItem('kiro-register-schedule-time') || '03:00'
     } catch {
@@ -368,7 +370,7 @@ export function RegisterPage(): React.JSX.Element {
     }
   })
   /** C6: 星期掩码（位 0=周日 ... 位 6=周六），默认每天（127） */
-  const [scheduleWeekMask, setScheduleWeekMask] = useState<number>(() => {
+  const [scheduleWeekMask, setScheduleWeekMask] = useState(() => {
     try {
       return parseInt(localStorage.getItem('kiro-register-schedule-week-mask') || '127', 10)
     } catch {
@@ -405,7 +407,7 @@ export function RegisterPage(): React.JSX.Element {
     }
   }, [scheduleWeekMask])
 
-  const [rateLimitEnabled, setRateLimitEnabled] = useState<boolean>(() => {
+  const [rateLimitEnabled, setRateLimitEnabled] = useState(() => {
     try {
       const v = localStorage.getItem('kiro-register-ratelimit-enabled')
       return v === null ? true : v === '1'
@@ -413,35 +415,35 @@ export function RegisterPage(): React.JSX.Element {
       return true
     }
   })
-  const [maxPerMinute, setMaxPerMinute] = useState<number>(() => {
+  const [maxPerMinute, setMaxPerMinute] = useState(() => {
     try {
       return parseInt(localStorage.getItem('kiro-register-ratelimit-max') || '10', 10) || 10
     } catch {
       return 10
     }
   })
-  const [burstSize, setBurstSize] = useState<number>(() => {
+  const [burstSize, setBurstSize] = useState(() => {
     try {
       return parseInt(localStorage.getItem('kiro-register-ratelimit-burst') || '3', 10) || 3
     } catch {
       return 3
     }
   })
-  const [backoffBaseSec, setBackoffBaseSec] = useState<number>(() => {
+  const [backoffBaseSec, setBackoffBaseSec] = useState(() => {
     try {
       return parseInt(localStorage.getItem('kiro-register-backoff-base-sec') || '8', 10) || 8
     } catch {
       return 8
     }
   })
-  const [backoffMaxSec, setBackoffMaxSec] = useState<number>(() => {
+  const [backoffMaxSec, setBackoffMaxSec] = useState(() => {
     try {
       return parseInt(localStorage.getItem('kiro-register-backoff-max-sec') || '120', 10) || 120
     } catch {
       return 120
     }
   })
-  const [autoBackoff, setAutoBackoff] = useState<boolean>(() => {
+  const [autoBackoff, setAutoBackoff] = useState(() => {
     try {
       return localStorage.getItem('kiro-register-autobackoff') !== '0'
     } catch {
@@ -449,7 +451,7 @@ export function RegisterPage(): React.JSX.Element {
     }
   })
   // 风控触发后自动暂停（B3）
-  const [autoPauseOnRisk, setAutoPauseOnRisk] = useState<boolean>(() => {
+  const [autoPauseOnRisk, setAutoPauseOnRisk] = useState(() => {
     try {
       return localStorage.getItem('kiro-register-autopause-risk') === '1'
     } catch {
@@ -2382,7 +2384,7 @@ export function RegisterPage(): React.JSX.Element {
                   {batchItems.length > 0 && (
                     <div className="max-h-60 overflow-y-auto border rounded-panel bg-muted">
                       {batchItems.map((item) => (
-                        <BatchItemRow key={item.id} item={item} t={t} />
+                        <BatchItemRow key={item.id} item={item} t={t} isEn={isEn} />
                       ))}
                     </div>
                   )}
@@ -2559,8 +2561,8 @@ interface RegisterAnalyticsProps {
 const RegisterAnalyticsReport = memo(function RegisterAnalyticsReport({
   history
 }: RegisterAnalyticsProps): React.ReactNode {
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
   const analytics = useMemo(() => {
     const total = history.length
     let success = 0,
@@ -3171,8 +3173,8 @@ function SevenDayChart({
  * 用户可以查看 / 搜索 / 删除单个 / 清空黑名单中的邮箱
  */
 function EmailBlacklistManager(): React.ReactNode {
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
   const [expanded, setExpanded] = useState(false)
   const [items, setItems] = useState<string[]>(() => Array.from(loadEmailBlacklist()))
   const [filter, setFilter] = useState('')

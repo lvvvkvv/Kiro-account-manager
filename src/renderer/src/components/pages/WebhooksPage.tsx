@@ -74,8 +74,8 @@ const KIND_OPTIONS: { value: WebhookKind; label: string; labelEn: string; placeh
   ]
 
 export function WebhooksPage(): React.ReactNode {
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
   const { webhooks, addWebhook, updateWebhook, removeWebhook, toggleWebhook, testWebhook } =
     useWebhookStore()
 

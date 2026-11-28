@@ -1,3 +1,5 @@
+export { isBannedAccountError } from '../../../shared/accountStatus'
+import { isBannedAccountError } from '../../../shared/accountStatus'
 import type { Account, AccountRisk } from '../types/account'
 
 interface AccountIdentityIndex {
@@ -27,21 +29,6 @@ export function createAccountIdentityIndex(
     has: (email: string, userId?: string, provider?: string): boolean =>
       !!((userId && userIds.has(userId)) || (email && emails.get(email)?.has(provider)))
   }
-}
-
-export function isBannedAccountError(error?: string): boolean {
-  if (!error) return false
-  const lower = error.toLowerCase()
-  return (
-    lower.includes('accountsuspendedexception') ||
-    lower.includes('account suspended') ||
-    lower.includes('temporarily_suspended') ||
-    lower.includes('temporarily suspended') ||
-    (lower.includes('user id is') && lower.includes('suspended')) ||
-    lower.includes('账户已封禁') ||
-    lower.includes('已封禁') ||
-    /\b423\b/.test(lower)
-  )
 }
 
 /** 保留导出结构与非敏感元数据，移除可用于登录的凭证。 */

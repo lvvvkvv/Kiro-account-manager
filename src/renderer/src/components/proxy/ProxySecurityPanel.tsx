@@ -1,4 +1,4 @@
-import type { ProxyConfig } from './ProxyPanel'
+import type { ProxyConfig } from '../../../../shared/proxy'
 // 反代 v1.8 安全 / 限流 / 可观测设置面板
 import { useState, useEffect, useCallback } from 'react'
 import {

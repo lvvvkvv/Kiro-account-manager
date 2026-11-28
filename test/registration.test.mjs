@@ -48,12 +48,12 @@ const bundled = (
           builder.onResolve(
             {
               filter:
-                /^@\/(store\/accounts|store\/tasks|store\/webhooks|components\/pages\/SubscriptionPage)$/
+                /^@\/(store\/accounts|store\/tasks|store\/webhooks|subscription\/runtime)$/
             },
             ({ path }) => ({ path, namespace: 'fixtures' })
           )
           builder.onLoad({ filter: /.*/, namespace: 'fixtures' }, ({ path }) => ({
-            contents: path.includes('SubscriptionPage')
+            contents: path.includes('subscription/runtime')
               ? 'export const appendSubscriptionLink = value => window.links.push(value); export const updateSubscriptionLink = (id, patch) => Object.assign(window.links.find(link => link.accountId === id), patch)'
               : `export const ${path.endsWith('accounts') ? 'useAccountsStore = window.accounts' : path.endsWith('tasks') ? 'useTaskStore = window.tasks' : 'useWebhookStore = window.webhooks'};`,
             loader: 'js'

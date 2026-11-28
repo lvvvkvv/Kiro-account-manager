@@ -20,8 +20,8 @@ export function EditAccountDialog({
   const verified = useRef(false)
   const editGeneration = useRef(0)
   const [tokenExpiresAt, setTokenExpiresAt] = useState(0)
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
 
   // OIDC 凭证（核心）
   const [refreshToken, setRefreshToken] = useState('')

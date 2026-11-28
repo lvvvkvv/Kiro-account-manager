@@ -112,17 +112,17 @@ function CustomDropdown({ value, options, onChange, placeholder, className }: Cu
 }
 
 export function ProxyDetailedLogsDialog({ open, onOpenChange }: ProxyDetailedLogsDialogProps) {
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
   const [searchText, setSearchText] = useState('')
-  const [levelFilter, setLevelFilter] = useState<string>('all')
-  const [categoryFilter, setCategoryFilter] = useState<string>('all')
+  const [levelFilter, setLevelFilter] = useState('all')
+  const [categoryFilter, setCategoryFilter] = useState('all')
   const [isAtBottom, setIsAtBottom] = useState(true)
   const [expandedLogs, setExpandedLogs] = useState<Set<number>>(new Set())
-  const [timeRange, setTimeRange] = useState<string>(() => {
+  const [timeRange, setTimeRange] = useState(() => {
     return localStorage.getItem('proxyLogs_timeRange') || 'all'
   })
-  const [displayLimit, setDisplayLimit] = useState<string>(() => {
+  const [displayLimit, setDisplayLimit] = useState(() => {
     return localStorage.getItem('proxyLogs_displayLimit') || 'all'
   })
   const scrollRef = useRef<HTMLDivElement>(null)

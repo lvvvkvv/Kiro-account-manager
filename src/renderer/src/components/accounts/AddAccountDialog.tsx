@@ -83,8 +83,8 @@ export function AddAccountDialog({ isOpen, onClose }: AddAccountDialogProps): Re
   const [isVerifying, setIsVerifying] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
 
   // 登录相关状态
   const [loginType, setLoginType] = useState<LoginType>('builderid')

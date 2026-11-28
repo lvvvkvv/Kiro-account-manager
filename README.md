@@ -268,6 +268,13 @@ Run **Build & Release** manually from GitHub Actions on the intended branch. The
 ## 📋 Changelog
 
 
+### v1.7.22 (2026-11-29) — Simplification and Maintenance
+
+- Remove unused helpers, obsolete internal interfaces and an unexecuted legacy proxy snapshot, reducing maintenance overhead.
+- Share proxy configuration defaults and types, simplify task creation and error classification, and consolidate switches and language selection while retaining existing workflows.
+- Preserve legacy configuration passthrough, existing suspension-detection scopes, token refresh coordination, credential protection and persistence behavior.
+- Validate with 378 regression tests, TypeScript checks, a production build and production-bundle smoke checks.
+
 ### v1.7.21 (2026-11-28) — Performance and Stability Across Modules
 
 - Improve rendering for large account lists, filters, group and tag assignments, proxy account selection and the task center, reducing unnecessary updates in closed dialogs and background state changes.

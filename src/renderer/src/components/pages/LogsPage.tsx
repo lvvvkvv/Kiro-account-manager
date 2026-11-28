@@ -52,14 +52,14 @@ const LEVEL_BTN_ACTIVE: Record<string, string> = {
 }
 
 export function LogsPage() {
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
   const [filter, setFilter] = useState('')
   const [levelFilter, setLevelFilter] = useState<LogLevel>('ALL')
   const [categoryFilter, setCategoryFilter] = useState('all')
   const [timeRange, setTimeRange] = useState('all')
   // 显示数量默认 5K，用户改动后持久化到 localStorage（页面切换/重启后保留）
-  const [displayLimit, setDisplayLimit] = useState<string>(() => {
+  const [displayLimit, setDisplayLimit] = useState(() => {
     return localStorage.getItem('systemLogs_displayLimit') || '5000'
   })
   const [isAtBottom, setIsAtBottom] = useState(true)

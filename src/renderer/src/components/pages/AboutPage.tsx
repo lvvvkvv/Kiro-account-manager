@@ -5,8 +5,8 @@ import { useTranslation } from '@/hooks/useTranslation'
 import { UpdateSection } from '../updates/UpdateSection'
 
 export function AboutPage(): React.JSX.Element {
-  const { t } = useTranslation()
-  const isEn = t('common.unknown') === 'Unknown'
+  const { actualLanguage } = useTranslation()
+  const isEn = actualLanguage === 'en'
   return (
     <div className="flex h-full min-w-0 flex-col overflow-y-auto text-body">
       <PageHeader icon={<Info />} title={<>{isEn ? 'About' : '关于本应用'}</>} />

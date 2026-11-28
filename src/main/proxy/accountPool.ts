@@ -9,24 +9,10 @@ export enum ErrorType {
 }
 
 // 根据 HTTP 状态码和错误原因分类错误
-export function classifyError(statusCode: number, reason?: string): ErrorType {
-  // RECOVERABLE: 配额/计费问题
-  if (statusCode === 402) return ErrorType.RECOVERABLE
-  // RECOVERABLE: Token 过期/无效
-  if (statusCode === 403) return ErrorType.RECOVERABLE
-  // RECOVERABLE: 限流
-  if (statusCode === 429) return ErrorType.RECOVERABLE
-  // 400: 根据原因细分
-  if (statusCode === 400) {
-    // 上下文超限 → 所有账号都会失败
-    if (reason === 'CONTENT_LENGTH_EXCEEDS_THRESHOLD') return ErrorType.FATAL
-    return ErrorType.FATAL
-  }
-  // 422: 请求格式错误
-  if (statusCode === 422) return ErrorType.FATAL
-  // 5xx: 服务端错误
-  if (statusCode >= 500) return ErrorType.FATAL
-  return ErrorType.FATAL
+export function classifyError(statusCode: number): ErrorType {
+  return statusCode === 402 || statusCode === 403 || statusCode === 429
+    ? ErrorType.RECOVERABLE
+    : ErrorType.FATAL
 }
 
 export interface AccountPoolConfig {
@@ -65,10 +51,6 @@ export class AccountPool {
       console.log(`[AccountPool] Strategy changed: ${this.strategy} → ${strategy}`)
       this.strategy = strategy
     }
-  }
-
-  getStrategy(): AccountSelectionStrategy {
-    return this.strategy
   }
 
   // 添加账号
